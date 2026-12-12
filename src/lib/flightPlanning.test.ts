@@ -328,5 +328,108 @@ test('calibrates ONC E-2 (1:1,000,000) preset and custom 2-point map calibration
   assert.equal(customCalPxPerNm, 6.75);
 });
 
+test('connects IP and TGT directly to an existing flight route, snapping near waypoints and continuing cumulative 540 kt tickmarks', async () => {
+  const {
+    findTargetFlightRoute,
+    connectWaypointToFlightRoute,
+  } = await import('./flightPlanning');
+
+  // Target route selection priority: activeDrawing > selected > most recently updated
+  const rOld = { id: 'r1', type: 'flight_route', x: 100, y: 100, points: [{ x: 0, y: 0 }, { x: 140, y: 0 }], updatedAt: 100 };
+  const rNew = { id: 'r2', type: 'flight_route', x: 200, y: 200, points: [{ x: 0, y: 0 }, { x: 200, y: 0 }], updatedAt: 200 };
+  const map = { r1: rOld, r2: rNew, m1: { id: 'm1', type: 'ip_marker', x: 0, y: 0, updatedAt: 999 } };
+
+  assert.equal(findTargetFlightRoute(map, 'r1', 'r2')?.id, 'r1');
+  assert.equal(findTargetFlightRoute(map, null, 'r1')?.id, 'r1');
+  assert.equal(findTargetFlightRoute(map, null, null)?.id, 'r2');
+  assert.equal(findTargetFlightRoute({ m1: map.m1 }, null, null), null);
+
+  // Finished 2-point route: SP(100,100) -> CP2(240,100) = 140px = 14 NM @ 420 kt (7 NM/min, pxPerNm=10) => exactly 2:00 (120s)
+  const origin = { x: 100, y: 100 };
+  const basePoints = [{ x: 0, y: 0 }, { x: 140, y: 0 }];
+  const baseData = {
+    ...DEFAULT_FLIGHT_ROUTE,
+    groundSpeedKt: 420 as const,
+    pxPerNm: 10,
+    tickMode: 'cumulative' as const,
+    showHalfMinuteTicks: false,
+  };
+
+  // Case 1: Clicking IP right near CP2 (within 28px) converts CP2 -> IP without duplicating the point
+  const snapIp = connectWaypointToFlightRoute({
+    origin,
+    points: basePoints,
+    data: baseData,
+    targetAbsPoint: { x: 248, y: 105 },
+    role: 'ip',
+  });
+  assert.equal(snapIp.action, 'converted');
+  assert.equal(snapIp.waypointIndex, 1);
+  assert.equal(snapIp.points.length, 2);
+  assert.equal(getWaypointType(snapIp.data, 1), 'ip');
+
+  // Case 2: Clicking TGT 180px East of IP (x=420, y=100) appends connected leg IP->TGT @ auto 540 kt (9 NM/min = 90 px/min)
+  const appendedTgt = connectWaypointToFlightRoute({
+    origin,
+    points: snapIp.points,
+    data: snapIp.data,
+    targetAbsPoint: { x: 420, y: 100 },
+    role: 'tgt',
+  });
+  assert.equal(appendedTgt.action, 'appended');
+  assert.equal(appendedTgt.waypointIndex, 2);
+  assert.equal(appendedTgt.points.length, 3);
+  assert.equal(getWaypointType(appendedTgt.data, 2), 'tgt');
+
+  // Verify cumulative tickmarks continue seamlessly from 2:00 at IP -> 3' tick at x=240+90=330 (9.0 NM/min @ 540 kt)!
+  const geom = computeFlightRouteGeometry(origin, appendedTgt.points, appendedTgt.data);
+  assert.equal(geom.legs.length, 2);
+  assert.equal(geom.legs[0].groundSpeedKt, 420);
+  assert.equal(geom.legs[1].groundSpeedKt, 540);
+  assert.equal(geom.legs[1].speedSource, 'ip_to_tgt');
+  assert.equal(Math.round(geom.totalTimeSec), 240); // 2:00 + 2:00 = 4:00
+  assert.deepEqual(
+    geom.ticks.map((t) => ({ x: Math.round(t.x), label: t.label, leg: t.legIndex })),
+    [
+      { x: 170, label: "1'", leg: 0 },
+      { x: 330, label: "3'", leg: 1 },
+    ]
+  );
+
+  // Case 3: Appending IP directly while actively drawing a route (last point is live rubber-band cursor)
+  const activePoints = [{ x: 0, y: 0 }, { x: 140, y: 0 }, { x: 200, y: 50 }];
+  const activeIp = connectWaypointToFlightRoute({
+    origin,
+    points: activePoints,
+    data: baseData,
+    targetAbsPoint: { x: 310, y: 100 },
+    role: 'ip',
+    isActivelyDrawing: true,
+  });
+  assert.equal(activeIp.action, 'appended');
+  assert.equal(activeIp.waypointIndex, 2);
+  assert.equal(activeIp.shouldFinishDrawing, false);
+  // Committed SP, CP2, IP plus fresh rubber-band tip
+  assert.equal(activeIp.points.length, 4);
+  assert.equal(getWaypointType(activeIp.data, 2), 'ip');
+
+  // Now placing TGT while actively drawing commits TGT and signals finish
+  const activeTgt = connectWaypointToFlightRoute({
+    origin,
+    points: activeIp.points,
+    data: activeIp.data,
+    targetAbsPoint: { x: 490, y: 100 },
+    role: 'tgt',
+    isActivelyDrawing: true,
+  });
+  assert.equal(activeTgt.action, 'appended');
+  assert.equal(activeTgt.waypointIndex, 3);
+  assert.equal(activeTgt.shouldFinishDrawing, true);
+  assert.equal(activeTgt.points.length, 4);
+  assert.equal(getWaypointType(activeTgt.data, 3), 'tgt');
+  assert.equal(isIpToTargetLeg(activeTgt.data, 2), true);
+});
+
+
 
 

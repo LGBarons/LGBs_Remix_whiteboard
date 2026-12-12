@@ -857,4 +857,167 @@ export function setAllLegDogHousesUpright(
   };
 }
 
+export interface FlightRouteCandidate {
+  id: string;
+  type: string;
+  x: number;
+  y: number;
+  points?: RoutePoint[];
+  text?: string;
+  updatedAt?: number;
+}
+
+/**
+ * Finds the best target flight_route on the board to connect a newly placed IP/TGT waypoint to:
+ * 1) Currently drawn flight_route (activeDrawingId)
+ * 2) Currently selected flight_route (selectedElementId)
+ * 3) Most recently updated flight_route on the canvas
+ */
+export function findTargetFlightRoute<T extends FlightRouteCandidate>(
+  elements: Record<string, T>,
+  activeDrawingId: string | null,
+  selectedElementId: string | null
+): T | null {
+  if (activeDrawingId) {
+    const active = elements[activeDrawingId];
+    if (active && active.type === 'flight_route' && active.points && active.points.length > 0) {
+      return active;
+    }
+  }
+  if (selectedElementId) {
+    const selected = elements[selectedElementId];
+    if (selected && selected.type === 'flight_route' && selected.points && selected.points.length > 0) {
+      return selected;
+    }
+  }
+  const routes = Object.values(elements)
+    .filter((el) => el.type === 'flight_route' && el.points && el.points.length > 0)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return routes[0] || null;
+}
+
+/**
+ * Finds the closest committed waypoint on a flight route within `maxRadiusPx` of `targetAbsPoint`.
+ */
+export function findNearestWaypointIndex(
+  origin: RoutePoint,
+  points: RoutePoint[],
+  targetAbsPoint: RoutePoint,
+  maxRadiusPx = 28,
+  committedCount?: number
+): number | null {
+  const limit = committedCount !== undefined ? Math.min(committedCount, points.length) : points.length;
+  let bestIdx: number | null = null;
+  let bestDist = maxRadiusPx;
+
+  for (let i = 0; i < limit; i++) {
+    const wpAbsX = origin.x + points[i].x;
+    const wpAbsY = origin.y + points[i].y;
+    const dist = Math.hypot(targetAbsPoint.x - wpAbsX, targetAbsPoint.y - wpAbsY);
+    if (dist <= bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+export interface ConnectWaypointParams {
+  origin: RoutePoint;
+  points: RoutePoint[];
+  data: FlightRouteData;
+  targetAbsPoint: RoutePoint;
+  role: 'ip' | 'tgt';
+  snapRadiusPx?: number;
+  isActivelyDrawing?: boolean;
+}
+
+export interface ConnectWaypointResult {
+  points: RoutePoint[];
+  data: FlightRouteData;
+  waypointIndex: number;
+  action: 'converted' | 'appended';
+  shouldFinishDrawing: boolean;
+}
+
+/**
+ * Connects an IP (square) or TGT (triangle) placement to an existing or actively drawn flight route:
+ * - If placed within `snapRadiusPx` of an existing committed waypoint, converts that waypoint to `role`
+ *   without introducing a zero-length duplicate leg.
+ * - Otherwise appends a new connected leg from the last committed waypoint to `targetAbsPoint` so
+ *   course line, cumulative time tickmarks, 540 kt IP->TGT attack speed, and Dog Houses continue seamlessly.
+ */
+export function connectWaypointToFlightRoute({
+  origin,
+  points,
+  data,
+  targetAbsPoint,
+  role,
+  snapRadiusPx = 28,
+  isActivelyDrawing = false,
+}: ConnectWaypointParams): ConnectWaypointResult {
+  const relPos: RoutePoint = {
+    x: targetAbsPoint.x - origin.x,
+    y: targetAbsPoint.y - origin.y,
+  };
+
+  // While actively drawing a route, the last entry in `points` is the live cursor rubber-band preview.
+  const committedCount = isActivelyDrawing && points.length >= 2 ? points.length - 1 : points.length;
+
+  const snapIdx = findNearestWaypointIndex(origin, points, targetAbsPoint, snapRadiusPx, committedCount);
+  if (snapIdx !== null) {
+    const nextData = setWaypointType(data, snapIdx, role);
+    if (isActivelyDrawing && role === 'tgt') {
+      return {
+        points: points.slice(0, committedCount),
+        data: nextData,
+        waypointIndex: snapIdx,
+        action: 'converted',
+        shouldFinishDrawing: true,
+      };
+    }
+    return {
+      points: [...points],
+      data: nextData,
+      waypointIndex: snapIdx,
+      action: 'converted',
+      shouldFinishDrawing: false,
+    };
+  }
+
+  const committed = points.slice(0, committedCount);
+  const newWaypointIdx = committed.length;
+  const nextData = setWaypointType(data, newWaypointIdx, role);
+
+  if (isActivelyDrawing) {
+    if (role === 'tgt') {
+      // Commit TGT as final endpoint and cleanly end active rubber-band drawing
+      return {
+        points: [...committed, relPos],
+        data: nextData,
+        waypointIndex: newWaypointIdx,
+        action: 'appended',
+        shouldFinishDrawing: true,
+      };
+    }
+    // Commit IP and keep live rubber-band tip ready for the IP -> TGT attack leg
+    return {
+      points: [...committed, relPos, relPos],
+      data: nextData,
+      waypointIndex: newWaypointIdx,
+      action: 'appended',
+      shouldFinishDrawing: false,
+    };
+  }
+
+  return {
+    points: [...committed, relPos],
+    data: nextData,
+    waypointIndex: newWaypointIdx,
+    action: 'appended',
+    shouldFinishDrawing: false,
+  };
+}
+
+
 

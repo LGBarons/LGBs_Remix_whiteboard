@@ -632,7 +632,7 @@ export default function Toolbar({
               type="button"
               onClick={() => setActiveTool(activeTool === 'ip_marker' ? 'flight_route' : 'ip_marker')}
               aria-label="IP Symbol (4-Eck) platzieren"
-              title="Initial Point (IP) als 4-Eck auf die Karte setzen"
+              title="Initial Point (IP, 4-Eck) direkt an die Flugroute anhängen (Tickmarks laufen weiter) oder Wegpunkt umwandeln"
               className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer border flex items-center gap-1 ${
                 activeTool === 'ip_marker'
                   ? 'bg-amber-400 border-amber-300 text-slate-950 shadow-sm'
@@ -645,7 +645,7 @@ export default function Toolbar({
               type="button"
               onClick={() => setActiveTool(activeTool === 'tgt_marker' ? 'flight_route' : 'tgt_marker')}
               aria-label="Target Symbol (3-Eck) platzieren"
-              title="Target (TGT) als 3-Eck auf die Karte setzen"
+              title="Target (TGT, 3-Eck) direkt an die Flugroute anhängen (ab IP automatisch 540 kt & laufende Tickmarks)"
               className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-all cursor-pointer border flex items-center gap-1 ${
                 activeTool === 'tgt_marker'
                   ? 'bg-rose-500 border-rose-400 text-white shadow-sm'

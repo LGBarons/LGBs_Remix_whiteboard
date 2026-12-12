@@ -896,7 +896,8 @@ export const FlightRouteSvg: React.FC<FlightRouteSvgProps> = ({
       {/* Per-Leg Tactical Dog Houses (oriented in Flugrichtung; double-click to straighten & edit fields) */}
       {data.showLegLabels &&
         geom.legs.map((leg) => {
-          if (leg.lengthPx < 85) return null;
+          const minLegPx = leg.speedSource === 'ip_to_tgt' ? 20 : 35;
+          if (leg.lengthPx < minLegPx) return null;
           const dh = resolveLegDogHouse(leg, data);
           const isEditingThisLeg = editingLegIndex === leg.index;
           const x = dh.anchorX - dh.width / 2;

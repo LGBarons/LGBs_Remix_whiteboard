@@ -33,6 +33,11 @@ import {
   setLegGroundSpeed,
   IP_TO_TARGET_DEFAULT_GS,
   computePxPerNmFromTwoPoints,
+  findTargetFlightRoute,
+  findNearestWaypointIndex,
+  connectWaypointToFlightRoute,
+  normalizeHeading,
+  formatHeading3,
 } from '../lib/flightPlanning.js';
 import { 
   CloudOff, 
@@ -68,7 +73,9 @@ import {
   Timer,
   Compass,
   RotateCcw,
-  Ruler
+  Ruler,
+  Link2,
+  Route
 } from 'lucide-react';
 
 interface CanvasProps {
@@ -283,6 +290,17 @@ export default function Canvas({
       setCalHoverPos(null);
     }
   }, [isCalibratingMap]);
+
+  // Live hover preview & standalone override for connecting IP (□) / TGT (△) onto a flight_route
+  const [tacticalHoverPos, setTacticalHoverPos] = useState<Point | null>(null);
+  const [placeStandaloneMarker, setPlaceStandaloneMarker] = useState(false);
+
+  useEffect(() => {
+    if (activeTool !== 'ip_marker' && activeTool !== 'tgt_marker') {
+      setTacticalHoverPos(null);
+      setPlaceStandaloneMarker(false);
+    }
+  }, [activeTool]);
 
   // Right-click Context Menu State
   const [contextMenu, setContextMenu] = useState<{
@@ -1093,6 +1111,51 @@ export default function Canvas({
       }
     }
 
+    // 1c. CONNECT IP (□) OR TGT (△) DIRECTLY TO ACTIVE OR LATEST FLIGHT_ROUTE
+    if ((activeTool === 'ip_marker' || activeTool === 'tgt_marker') && !placeStandaloneMarker) {
+      const targetRoute = findTargetFlightRoute(elements, currentElementId, selectedElementId);
+      if (targetRoute && targetRoute.points && targetRoute.points.length > 0) {
+        const isActivelyDrawingTarget = Boolean(
+          currentElementId && currentElementId === targetRoute.id && isDrawing
+        );
+        const routeData = parseFlightRouteData(targetRoute.text);
+        const role = activeTool === 'ip_marker' ? 'ip' : 'tgt';
+        const res = connectWaypointToFlightRoute({
+          origin: { x: targetRoute.x, y: targetRoute.y },
+          points: targetRoute.points,
+          data: routeData,
+          targetAbsPoint: canvasPos,
+          role,
+          isActivelyDrawing: isActivelyDrawingTarget,
+        });
+
+        const updatedRoute: WhiteboardElement = {
+          ...targetRoute,
+          points: res.points,
+          text: JSON.stringify(res.data),
+          updatedAt: Date.now(),
+        };
+
+        setElements(prev => ({ ...prev, [targetRoute.id]: updatedRoute }));
+        onUpdateElement(updatedRoute);
+        setSelectedElementId(targetRoute.id);
+        setTacticalHoverPos(null);
+
+        if (isActivelyDrawingTarget) {
+          if (res.shouldFinishDrawing) {
+            setCurrentElementId(null);
+            setIsDrawing(false);
+          } else {
+            setIsDrawing(true);
+          }
+        }
+        // Return to flight_route tool so the tactical subbar remains visible (1 click away from TGT or next action)
+        setActiveTool('flight_route');
+        e.stopPropagation();
+        return;
+      }
+    }
+
     // 2. CREATING NEW ELEMENT
     setIsDrawing(true);
     const id = 'el_' + Math.random().toString(36).substring(2, 11);
@@ -1227,6 +1290,25 @@ export default function Canvas({
         setCalHoverPos(canvasPos);
       }
       return;
+    }
+
+    // Live hover preview when placing IP (□) or TGT (△) onto a flight_route
+    if ((activeTool === 'ip_marker' || activeTool === 'tgt_marker') && !placeStandaloneMarker) {
+      const activeDrawingRoute =
+        currentElementId && isDrawing && elements[currentElementId]?.type === 'flight_route'
+          ? elements[currentElementId]
+          : null;
+      if (activeDrawingRoute && activeDrawingRoute.points) {
+        setElements(prev => {
+          const el = prev[activeDrawingRoute.id];
+          if (!el || !el.points) return prev;
+          const nextPts = [...el.points];
+          nextPts[nextPts.length - 1] = { x: canvasPos.x - el.x, y: canvasPos.y - el.y };
+          return { ...prev, [el.id]: { ...el, points: nextPts, updatedAt: Date.now() } };
+        });
+        return;
+      }
+      setTacticalHoverPos(canvasPos);
     }
 
     // Lasso Selection Frame Dragging
@@ -3054,6 +3136,122 @@ export default function Canvas({
             );
           })()}
 
+          {/* Live Tactical IP (□) / TGT (△) Connection Preview from Last Route Waypoint */}
+          {(activeTool === 'ip_marker' || activeTool === 'tgt_marker') &&
+            !placeStandaloneMarker &&
+            tacticalHoverPos &&
+            !isDrawing && (() => {
+              const targetRoute = findTargetFlightRoute(elements, currentElementId, selectedElementId);
+              if (!targetRoute || !targetRoute.points || targetRoute.points.length === 0) return null;
+              const routeData = parseFlightRouteData(targetRoute.text);
+              const role = activeTool === 'ip_marker' ? 'ip' : 'tgt';
+              const snapIdx = findNearestWaypointIndex(
+                { x: targetRoute.x, y: targetRoute.y },
+                targetRoute.points,
+                tacticalHoverPos,
+                28
+              );
+
+              if (snapIdx !== null) {
+                const wp = targetRoute.points[snapIdx];
+                const wx = targetRoute.x + wp.x;
+                const wy = targetRoute.y + wp.y;
+                const wpLabel = getWaypointDisplayLabel(routeData, snapIdx);
+                const accent = role === 'tgt' ? '#DC2626' : '#F59E0B';
+                return (
+                  <g pointerEvents="none">
+                    <circle
+                      cx={wx}
+                      cy={wy}
+                      r="20"
+                      fill={role === 'tgt' ? 'rgba(220,38,38,0.16)' : 'rgba(245,158,11,0.18)'}
+                      stroke={accent}
+                      strokeWidth="2.5"
+                      strokeDasharray="5,3"
+                    />
+                    <g transform={`translate(${wx}, ${wy - 30})`}>
+                      <rect x="-48" y="-11" width="96" height="20" rx="6" fill="#0F172A" stroke={accent} strokeWidth="1.2" />
+                      <text x="0" y="3" textAnchor="middle" fontSize="10" fontWeight="bold" fontFamily="sans-serif" fill="#F8FAFC">
+                        {wpLabel} → {role.toUpperCase()}
+                      </text>
+                    </g>
+                  </g>
+                );
+              }
+
+              const lastIdx = targetRoute.points.length - 1;
+              const lastPt = targetRoute.points[lastIdx];
+              const sx = targetRoute.x + lastPt.x;
+              const sy = targetRoute.y + lastPt.y;
+              const ex = tacticalHoverPos.x;
+              const ey = tacticalHoverPos.y;
+              const dx = ex - sx;
+              const dy = ey - sy;
+              const distPx = Math.hypot(dx, dy);
+              const distNm = distPx / Math.max(0.5, routeData.pxPerNm);
+              const hdg = normalizeHeading((Math.atan2(dx, -dy) * 180) / Math.PI);
+              const prevIsIp = getWaypointType(routeData, lastIdx) === 'ip';
+              const previewGs = role === 'tgt' && prevIsIp ? IP_TO_TARGET_DEFAULT_GS : routeData.groundSpeedKt;
+              const accent = role === 'tgt' ? '#DC2626' : '#0F172A';
+              const midX = (sx + ex) / 2;
+              const midY = (sy + ey) / 2;
+
+              return (
+                <g pointerEvents="none">
+                  <line
+                    x1={sx}
+                    y1={sy}
+                    x2={ex}
+                    y2={ey}
+                    stroke="rgba(255,255,255,0.9)"
+                    strokeWidth="5"
+                    strokeDasharray="8,5"
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1={sx}
+                    y1={sy}
+                    x2={ex}
+                    y2={ey}
+                    stroke={role === 'tgt' ? '#DC2626' : '#E11D48'}
+                    strokeWidth="2.6"
+                    strokeDasharray="8,5"
+                    strokeLinecap="round"
+                  />
+                  {role === 'ip' ? (
+                    <g transform={`rotate(${hdg}, ${ex}, ${ey})`}>
+                      <rect
+                        x={ex - 12}
+                        y={ey - 12}
+                        width={24}
+                        height={24}
+                        fill="rgba(255,255,255,0.35)"
+                        stroke="#0F172A"
+                        strokeWidth="2.4"
+                      />
+                    </g>
+                  ) : (
+                    <g transform={`rotate(${hdg}, ${ex}, ${ey})`}>
+                      <polygon
+                        points={`${ex},${ey - 16} ${ex + 14},${ey + 11} ${ex - 14},${ey + 11}`}
+                        fill="rgba(255,255,255,0.3)"
+                        stroke="#DC2626"
+                        strokeWidth="2.6"
+                      />
+                    </g>
+                  )}
+                  {distPx >= 15 && (
+                    <g transform={`translate(${midX}, ${midY - 18})`}>
+                      <rect x="-64" y="-11" width="128" height="20" rx="6" fill="rgba(15,23,42,0.92)" stroke={accent} strokeWidth="1.2" />
+                      <text x="0" y="3" textAnchor="middle" fontSize="9.5" fontWeight="bold" fontFamily="monospace" fill="#FDE047">
+                        {formatHeading3(hdg)}T · {distNm.toFixed(1)} NM · {previewGs} kt
+                      </text>
+                    </g>
+                  )}
+                </g>
+              );
+            })()}
+
         </g>
       </svg>
 
@@ -4000,6 +4198,49 @@ export default function Canvas({
         </div>
       )}
 
+      {/* Tactical IP (□) / TGT (△) Route-Connection HUD */}
+      {!isCalibratingMap && (activeTool === 'ip_marker' || activeTool === 'tgt_marker') && (() => {
+        const targetRoute = findTargetFlightRoute(elements, currentElementId, selectedElementId);
+        if (!targetRoute || !targetRoute.points || targetRoute.points.length === 0) return null;
+        const routeData = parseFlightRouteData(targetRoute.text);
+        const isActivelyDrawingTarget = Boolean(
+          currentElementId && currentElementId === targetRoute.id && isDrawing
+        );
+        const lastCommittedIdx = Math.max(
+          0,
+          isActivelyDrawingTarget && targetRoute.points.length >= 2
+            ? targetRoute.points.length - 2
+            : targetRoute.points.length - 1
+        );
+        const lastWpLabel = getWaypointDisplayLabel(routeData, lastCommittedIdx);
+        const lastWpIsIp = getWaypointType(routeData, lastCommittedIdx) === 'ip';
+        const isTgt = activeTool === 'tgt_marker';
+
+        return (
+          <div
+            data-testid="tactical-connect-hud"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 text-white font-semibold text-xs px-4 py-2.5 rounded-full shadow-2xl flex items-center gap-3 border border-amber-400/70 max-w-[95vw]"
+          >
+            <Link2 className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>
+              {!placeStandaloneMarker
+                ? isTgt
+                  ? `△ TGT ab ${lastWpLabel} verbinden${lastWpIsIp ? ` (${IP_TO_TARGET_DEFAULT_GS} kt)` : ''} — Klick zeichnet Leg & Tickmarks weiter (Klick auf WP wandelt um)`
+                  : `□ IP ab ${lastWpLabel} verbinden — Klick zeichnet Leg & Tickmarks weiter (Klick auf WP wandelt um)`
+                : `Freies ${isTgt ? '△ TGT' : '□ IP'} Einzel-Symbol (nicht mit Route verbunden)`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPlaceStandaloneMarker((v) => !v)}
+              className="px-2.5 py-1 rounded-full bg-slate-700 hover:bg-slate-600 text-amber-300 font-bold text-[11px] cursor-pointer transition-colors shrink-0"
+            >
+              {placeStandaloneMarker ? 'An Route anhängen' : 'Als Einzelsymbol'}
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Interactive 2-Point Map Calibration HUD (shown while picking P1 & P2) */}
       {isCalibratingMap && (!calPoint1 || !calPoint2) && (
         <div
@@ -4469,6 +4710,52 @@ export default function Canvas({
                       {rGeom.totalDistanceNm.toFixed(1)} NM · {formatFlightTime(rGeom.totalTimeSec)}
                     </span>
                   </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="resume-flight-route-btn"
+                      onClick={() => {
+                        const pts = el.points || [];
+                        const last = pts[pts.length - 1] || { x: 0, y: 0 };
+                        const updated: WhiteboardElement = {
+                          ...el,
+                          points: [...pts, { ...last }],
+                          updatedAt: Date.now(),
+                        };
+                        setElements(prev => ({ ...prev, [el.id]: updated }));
+                        setCurrentElementId(el.id);
+                        setIsDrawing(true);
+                        setActiveTool('flight_route');
+                      }}
+                      className="py-1.5 px-2 rounded-xl text-[10px] font-extrabold bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition-all cursor-pointer flex items-center justify-center gap-1"
+                      title="Ab dem letzten Wegpunkt weitere Legs & Tickmarks weiterzeichnen"
+                    >
+                      <Route className="w-3 h-3" />
+                      <span>+ Weiter</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlaceStandaloneMarker(false);
+                        setActiveTool('ip_marker');
+                      }}
+                      className="py-1.5 px-2 rounded-xl text-[10px] font-extrabold bg-amber-400/90 hover:bg-amber-300 text-slate-950 transition-all cursor-pointer"
+                      title="IP (4-Eck) ab dem letzten Wegpunkt an diese Route anhängen"
+                    >
+                      + □ IP
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlaceStandaloneMarker(false);
+                        setActiveTool('tgt_marker');
+                      }}
+                      className="py-1.5 px-2 rounded-xl text-[10px] font-extrabold bg-rose-500 hover:bg-rose-400 text-white transition-all cursor-pointer"
+                      title="Target (3-Eck) ab dem letzten Wegpunkt an diese Route anhängen (540 kt ab IP)"
+                    >
+                      + △ TGT
+                    </button>
+                  </div>
                   <div className="grid grid-cols-4 gap-1.5">
                     {FLIGHT_GROUNDSPEEDS.map((gs) => (
                       <button
@@ -4696,6 +4983,59 @@ export default function Canvas({
                       </div>
                     </div>
                   )}
+                </div>
+              );
+            })()}
+
+            {/* One-click Connect Standalone IP / TGT Marker to Flight Route */}
+            {(el.type === 'ip_marker' || el.type === 'tgt_marker') && (() => {
+              const targetRoute = findTargetFlightRoute(elements, null, null);
+              if (!targetRoute || !targetRoute.points || targetRoute.points.length === 0) return null;
+              const routeData = parseFlightRouteData(targetRoute.text);
+              const lastWpLabel = getWaypointDisplayLabel(routeData, targetRoute.points.length - 1);
+              const role = el.type === 'ip_marker' ? 'ip' : 'tgt';
+              return (
+                <div className="bg-slate-900 text-white rounded-2xl p-3 space-y-2 border border-slate-800">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Mit Flugroute verbinden</span>
+                  </div>
+                  <p className="text-[10px] text-slate-300 leading-snug">
+                    Verbindet dieses {role.toUpperCase()}-Symbol ab <strong>{lastWpLabel}</strong> direkt mit der Flugroute und rechnet Tickmarks &amp; Dog House weiter.
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="connect-marker-to-route-btn"
+                    onClick={() => {
+                      const cx = el.x + (el.width || (role === 'ip' ? 56 : 62)) / 2;
+                      const cy = el.y + (el.height || (role === 'ip' ? 56 : 62)) / 2;
+                      const res = connectWaypointToFlightRoute({
+                        origin: { x: targetRoute.x, y: targetRoute.y },
+                        points: targetRoute.points || [],
+                        data: routeData,
+                        targetAbsPoint: { x: cx, y: cy },
+                        role,
+                      });
+                      const updatedRoute: WhiteboardElement = {
+                        ...targetRoute,
+                        points: res.points,
+                        text: JSON.stringify(res.data),
+                        updatedAt: Date.now(),
+                      };
+                      setElements(prev => {
+                        const next = { ...prev, [targetRoute.id]: updatedRoute };
+                        delete next[el.id];
+                        return next;
+                      });
+                      onUpdateElement(updatedRoute);
+                      onDeleteElement(el.id);
+                      setSelectedElementId(targetRoute.id);
+                    }}
+                    className="w-full py-2 px-3 rounded-xl text-xs font-extrabold bg-amber-400 hover:bg-amber-300 text-slate-950 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>An Flugroute anhängen</span>
+                  </button>
                 </div>
               );
             })()}
