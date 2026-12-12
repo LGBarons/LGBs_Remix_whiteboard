@@ -1,0 +1,27 @@
+version: '3.8'
+
+services:
+  whiteboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: collaborative-whiteboard
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      # Passcode to lock the app (Optional - leave blank/unset to disable passcode gate)
+      - VITE_APP_PASSWORD=
+    volumes:
+      # Persist whiteboard settings, active boards, and messages
+      - whiteboard-data:/app/data
+      # Persist uploaded images/assets
+      - whiteboard-uploads:/app/uploads
+
+volumes:
+  whiteboard-data:
+    driver: local
+  whiteboard-uploads:
+    driver: local

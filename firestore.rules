@@ -1,0 +1,274 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'lgbarons@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validation Blueprints
+    function isValidBoard(data) {
+      return data.keys().hasAll(['id', 'name', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'createdAt', 'elementCount']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.createdAt is number &&
+        (!('elementCount' in data) || (data.elementCount is number && data.elementCount >= 0));
+    }
+
+    function isValidElement(data) {
+      return data.keys().hasAll(['id', 'type', 'x', 'y', 'color', 'strokeWidth', 'createdBy', 'creatorName', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'type', 'x', 'y', 'width', 'height', 'points', 'color', 'fillColor', 'strokeWidth', 'text', 'imageUrl', 'nodeOffsets', 'nodeColors', 'nodeFillColors', 'nodeShapes', 'nodeSlides', 'createdBy', 'creatorName', 'updatedAt', 'zIndex', 'angle', 'isLocked']) &&
+        isValidId(data.id) &&
+        data.type in ['pencil', 'rect', 'circle', 'line', 'arrow', 'text', 'sticky', 'image', 'mindmap', 'flowchart', 'table', 'emoji', 'gif', 'polyline', 'polyarrow', 'doghouse', 'nav_ruler', 'flightlog'] &&
+        data.x is number && data.y is number &&
+        data.color is string && data.color.size() <= 64 &&
+        data.strokeWidth is number &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
+        data.creatorName is string && data.creatorName.size() <= 64 &&
+        data.updatedAt is number &&
+        (!('width' in data) || data.width is number) &&
+        (!('height' in data) || data.height is number) &&
+        (!('fillColor' in data) || (data.fillColor is string && data.fillColor.size() <= 64)) &&
+        (!('text' in data) || (data.text is string && data.text.size() <= 20000)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500000)) &&
+        (!('points' in data) || (data.points is list && data.points.size() <= 5000)) &&
+        (!('isLocked' in data) || data.isLocked is bool);
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['id', 'userId', 'username', 'text', 'timestamp']) &&
+        data.keys().hasOnly(['id', 'userId', 'username', 'avatar', 'text', 'timestamp']) &&
+        isValidId(data.id) &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.username is string && data.username.size() <= 64 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 4000 &&
+        data.timestamp is number &&
+        (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 20000));
+    }
+
+    function isValidPrivateMessage(data) {
+      return data.keys().hasAll(['id', 'senderId', 'senderName', 'recipientId', 'text', 'timestamp']) &&
+        data.keys().hasOnly(['id', 'senderId', 'senderName', 'senderAvatar', 'recipientId', 'text', 'timestamp']) &&
+        isValidId(data.id) &&
+        data.senderId is string && data.senderId.size() <= 128 &&
+        data.senderName is string && data.senderName.size() <= 64 &&
+        data.recipientId is string && data.recipientId.size() <= 128 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 4000 &&
+        data.timestamp is number &&
+        (!('senderAvatar' in data) || (data.senderAvatar is string && data.senderAvatar.size() <= 20000));
+    }
+
+    function isValidBoardUser(data) {
+      return data.keys().hasAll(['id', 'username', 'role']) &&
+        data.keys().hasOnly(['id', 'username', 'avatar', 'color', 'role', 'isMuted', 'isCameraOff', 'lastActive', 'isAdminGlobal']) &&
+        isValidId(data.id) &&
+        data.username is string && data.username.size() >= 1 && data.username.size() <= 64 &&
+        data.role in ['admin', 'editor', 'viewer'] &&
+        (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 20000)) &&
+        (!('color' in data) || (data.color is string && data.color.size() <= 64)) &&
+        (!('isMuted' in data) || data.isMuted is bool) &&
+        (!('isCameraOff' in data) || data.isCameraOff is bool) &&
+        (!('lastActive' in data) || data.lastActive is number) &&
+        (!('isAdminGlobal' in data) || data.isAdminGlobal is bool);
+    }
+
+    function isValidCursor(data) {
+      return data.keys().hasAll(['userId', 'username', 'x', 'y', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'username', 'avatar', 'color', 'x', 'y', 'updatedAt']) &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.username is string && data.username.size() <= 64 &&
+        data.x is number && data.y is number && data.updatedAt is number &&
+        (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 20000)) &&
+        (!('color' in data) || (data.color is string && data.color.size() <= 64));
+    }
+
+    function isValidSignal(data) {
+      return data.keys().hasAll(['from', 'to', 'signal', 'timestamp']) &&
+        data.keys().hasOnly(['from', 'to', 'signal', 'timestamp']) &&
+        data.from is string && data.from.size() <= 128 &&
+        data.to is string && data.to.size() <= 128 &&
+        data.timestamp is number;
+    }
+
+    function isValidCustomEmoji(data) {
+      return data.keys().hasAll(['url', 'name', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'url', 'name', 'createdAt']) &&
+        data.url is string && data.url.size() <= 200000 &&
+        data.name is string && data.name.size() <= 64 &&
+        data.createdAt is number;
+    }
+
+    function isValidLink(data) {
+      return data.keys().hasAll(['id', 'title', 'url', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'title', 'url', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.url is string && data.url.size() >= 1 && data.url.size() <= 2000 &&
+        data.createdAt is number;
+    }
+
+    function isValidFeedback(data) {
+      return data.keys().hasAll(['name', 'comment', 'timestamp']) &&
+        data.keys().hasOnly(['name', 'comment', 'reply', 'timestamp']) &&
+        data.name is string && data.name.size() <= 64 &&
+        data.comment is string && data.comment.size() >= 1 && data.comment.size() <= 2000 &&
+        (!('reply' in data) || (data.reply is string && data.reply.size() <= 2000));
+    }
+
+    function isValidSetting(data) {
+      return data.keys().hasOnly(['email', 'allowedEmail', 'authMode', 'updatedAt']) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+        (!('allowedEmail' in data) || (data.allowedEmail is string && data.allowedEmail.size() <= 200)) &&
+        (!('authMode' in data) || (data.authMode is string && data.authMode.size() <= 64)) &&
+        (!('updatedAt' in data) || data.updatedAt is number);
+    }
+
+    function isValidGroupLogin(data) {
+      return data.keys().hasAll(['id', 'name', 'defaultRole', 'createdAt', 'expiresAt', 'isActive', 'createdBy']) &&
+        data.keys().hasOnly(['id', 'name', 'passwordHash', 'defaultRole', 'createdAt', 'expiresAt', 'isActive', 'createdBy', 'lastUsedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() <= 256)) &&
+        data.defaultRole in ['editor', 'viewer'] &&
+        data.createdAt is number &&
+        data.expiresAt is number &&
+        data.isActive is bool &&
+        data.createdBy is string && data.createdBy.size() <= 200 &&
+        (!('lastUsedAt' in data) || data.lastUsedAt is number);
+    }
+
+    // Admin-only Group Logins collection
+    match /group_logins/{groupId} {
+      allow get: if isAdmin() && isValidId(groupId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(groupId) && isValidGroupLogin(incoming());
+      allow update: if isAdmin() && isValidId(groupId) && isValidGroupLogin(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'passwordHash', 'defaultRole', 'expiresAt', 'isActive', 'lastUsedAt']);
+      allow delete: if isAdmin() && isValidId(groupId);
+    }
+
+    // Settings collection (Admin-only write; contact readable by verified users)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && (isAdmin() || (settingId == 'contact' && isVerified()));
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(settingId) && isValidSetting(incoming());
+      allow delete: if isAdmin() && isValidId(settingId);
+    }
+
+    // External Links (Readable by verified users; managed strictly by Admin)
+    match /links/{linkId} {
+      allow get: if isVerified() && isValidId(linkId);
+      allow list: if isVerified() && resource.data.createdAt is number;
+      allow create: if isAdmin() && isValidId(linkId) && isValidLink(incoming());
+      allow update: if isAdmin() && isValidId(linkId) && isValidLink(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'url']);
+      allow delete: if isAdmin() && isValidId(linkId);
+    }
+
+    // Feedbacks (Verified users can read & create; Admin can reply/delete)
+    match /feedbacks/{feedbackId} {
+      allow get: if isVerified() && isValidId(feedbackId);
+      allow list: if isVerified() && resource.data.comment is string;
+      allow create: if isVerified() && isValidId(feedbackId) && isValidFeedback(incoming()) && !('reply' in incoming());
+      allow update: if isAdmin() && isValidId(feedbackId) && isValidFeedback(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['reply']);
+      allow delete: if isAdmin() && isValidId(feedbackId);
+    }
+
+    // Boards & Subcollections (Scoped to verified users & Admin)
+    match /boards/{boardId} {
+      allow get: if isVerified() && isValidId(boardId);
+      allow list: if isVerified() && resource.data.createdAt is number;
+      allow create: if isVerified() && isValidId(boardId) && isValidBoard(incoming());
+      allow update: if isVerified() && isValidId(boardId) && isValidBoard(incoming()) &&
+        (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['elementCount', 'name']));
+      allow delete: if isAdmin() && isValidId(boardId);
+
+      match /elements/{elementId} {
+        allow get: if isVerified() && isValidId(boardId) && isValidId(elementId) && exists(/databases/$(database)/documents/boards/$(boardId));
+        allow list: if isVerified() && exists(/databases/$(database)/documents/boards/$(boardId)) && resource.data.updatedAt is number;
+        allow create, update: if isVerified() && isValidId(boardId) && isValidId(elementId) &&
+          exists(/databases/$(database)/documents/boards/$(boardId)) && isValidElement(incoming());
+        allow delete: if isVerified() && isValidId(boardId) && isValidId(elementId) &&
+          exists(/databases/$(database)/documents/boards/$(boardId));
+      }
+
+      match /messages/{messageId} {
+        allow get: if isVerified() && isValidId(boardId) && isValidId(messageId) && exists(/databases/$(database)/documents/boards/$(boardId));
+        allow list: if isVerified() && exists(/databases/$(database)/documents/boards/$(boardId)) && resource.data.timestamp is number;
+        allow create: if isVerified() && isValidId(boardId) && isValidId(messageId) &&
+          exists(/databases/$(database)/documents/boards/$(boardId)) && isValidMessage(incoming());
+        allow delete: if isAdmin() && isValidId(boardId) && isValidId(messageId);
+      }
+
+      match /private_messages/{messageId} {
+        allow get: if isVerified() && isValidId(boardId) && isValidId(messageId) &&
+          (isAdmin() || existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid);
+        allow list: if isVerified() &&
+          (isAdmin() || resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid);
+        allow create: if isVerified() && isValidId(boardId) && isValidId(messageId) &&
+          exists(/databases/$(database)/documents/boards/$(boardId)) && isValidPrivateMessage(incoming());
+        allow delete: if isAdmin() && isValidId(boardId) && isValidId(messageId);
+      }
+
+      match /users/{userId} {
+        allow get: if isVerified() && isValidId(boardId) && isValidId(userId);
+        allow list: if isVerified() && exists(/databases/$(database)/documents/boards/$(boardId)) && resource.data.username is string;
+        allow create: if isVerified() && isValidId(boardId) && isValidId(userId) &&
+          exists(/databases/$(database)/documents/boards/$(boardId)) && isValidBoardUser(incoming()) &&
+          (isAdmin() || incoming().isAdminGlobal != true);
+        allow update: if isVerified() && isValidId(boardId) && isValidId(userId) &&
+          isValidBoardUser(incoming()) &&
+          (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['username', 'avatar', 'isMuted', 'isCameraOff', 'lastActive']));
+        allow delete: if isVerified() && isValidId(boardId) && isValidId(userId);
+      }
+
+      match /cursors/{userId} {
+        allow get: if isVerified() && isValidId(boardId) && isValidId(userId);
+        allow list: if isVerified() && exists(/databases/$(database)/documents/boards/$(boardId)) && resource.data.updatedAt is number;
+        allow create, update: if isVerified() && isValidId(boardId) && isValidId(userId) && isValidCursor(incoming());
+        allow delete: if isVerified() && isValidId(boardId) && isValidId(userId);
+      }
+
+      match /signals/{signalId} {
+        allow get: if isVerified() && isValidId(boardId) && isValidId(signalId);
+        allow list: if isVerified() && exists(/databases/$(database)/documents/boards/$(boardId)) && resource.data.timestamp is number;
+        allow create: if isVerified() && isValidId(boardId) && isValidId(signalId) && isValidSignal(incoming());
+        allow delete: if isVerified() && isValidId(boardId) && isValidId(signalId);
+      }
+
+      match /custom_emojis/{emojiId} {
+        allow get: if isVerified() && isValidId(boardId) && isValidId(emojiId);
+        allow list: if isVerified() && exists(/databases/$(database)/documents/boards/$(boardId)) && resource.data.createdAt is number;
+        allow create: if isVerified() && isValidId(boardId) && isValidId(emojiId) && isValidCustomEmoji(incoming());
+        allow delete: if isVerified() && isValidId(boardId) && isValidId(emojiId);
+      }
+    }
+  }
+}

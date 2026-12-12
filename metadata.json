@@ -1,0 +1,11 @@
+{
+  "name": "Remix Secure Team Whiteboard",
+  "description": "Ein sicheres, lokales digitales Whiteboard für Echtzeit-Kollaboration mit Zeichnen, Dateiuploads, Chat sowie Sprach- und Videoübertragung.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

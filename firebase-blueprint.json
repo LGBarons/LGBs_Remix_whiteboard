@@ -1,0 +1,137 @@
+{
+  "entities": {
+    "Board": {
+      "title": "Board",
+      "description": "A collaborative whiteboard workspace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "number" },
+        "elementCount": { "type": "number" }
+      },
+      "required": ["id", "name", "createdAt"]
+    },
+    "WhiteboardElement": {
+      "title": "WhiteboardElement",
+      "description": "A drawing or content element on a whiteboard.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": {
+          "type": "string",
+          "enum": ["pencil", "rect", "circle", "line", "arrow", "text", "sticky", "image", "mindmap", "flowchart", "table", "emoji", "gif", "polyline", "polyarrow", "doghouse", "nav_ruler", "flightlog"]
+        },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "color": { "type": "string", "maxLength": 64 },
+        "fillColor": { "type": "string", "maxLength": 64 },
+        "strokeWidth": { "type": "number" },
+        "text": { "type": "string", "maxLength": 20000 },
+        "imageUrl": { "type": "string", "maxLength": 500000 },
+        "isLocked": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "creatorName": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "type", "x", "y", "color", "strokeWidth", "createdBy", "creatorName", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A chat message in a whiteboard room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 64 },
+        "avatar": { "type": "string", "maxLength": 20000 },
+        "text": { "type": "string", "maxLength": 4000 },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["id", "userId", "username", "text", "timestamp"]
+    },
+    "ExternalLink": {
+      "title": "ExternalLink",
+      "description": "Admin-managed external tool link.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "title", "url", "createdAt"]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "User feedback entry with optional admin reply.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 64 },
+        "comment": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "reply": { "type": "string", "maxLength": 2000 },
+        "timestamp": { "type": "object" }
+      },
+      "required": ["name", "comment", "timestamp"]
+    },
+    "AppSetting": {
+      "title": "AppSetting",
+      "description": "Application configuration document.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "allowedEmail": { "type": "string", "maxLength": 200 },
+        "authMode": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "number" }
+      }
+    },
+    "GroupLogin": {
+      "title": "GroupLogin",
+      "description": "Admin-created temporary group login with expiration date.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "passwordHash": { "type": "string", "maxLength": 256 },
+        "defaultRole": { "type": "string", "enum": ["editor", "viewer"] },
+        "createdAt": { "type": "number" },
+        "expiresAt": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["id", "name", "defaultRole", "createdAt", "expiresAt", "isActive", "createdBy"]
+    }
+  },
+  "firestore": {
+    "/boards/{boardId}": {
+      "schema": { "$ref": "#/entities/Board" },
+      "description": "Collaborative whiteboard metadata"
+    },
+    "/boards/{boardId}/elements/{elementId}": {
+      "schema": { "$ref": "#/entities/WhiteboardElement" },
+      "description": "Whiteboard drawing elements"
+    },
+    "/boards/{boardId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Room chat messages"
+    },
+    "/links/{linkId}": {
+      "schema": { "$ref": "#/entities/ExternalLink" },
+      "description": "Admin-curated external tool links"
+    },
+    "/feedbacks/{feedbackId}": {
+      "schema": { "$ref": "#/entities/Feedback" },
+      "description": "User feedback and admin replies"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSetting" },
+      "description": "Application settings (contact, admin)"
+    },
+    "/group_logins/{groupId}": {
+      "schema": { "$ref": "#/entities/GroupLogin" },
+      "description": "Admin-managed temporary group access credentials"
+    }
+  }
+}
