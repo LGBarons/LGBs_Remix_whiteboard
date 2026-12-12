@@ -314,6 +314,7 @@ export interface FlightRouteData {
   routeName: string;
   legDogHouses?: Record<string, FlightRouteLegDogHouse>;
   waypointTypes?: Record<string, WaypointSymbolType>;
+  waypointLabels?: Record<string, string>;
 }
 
 export const DEFAULT_FLIGHT_ROUTE: FlightRouteData = {
@@ -325,6 +326,7 @@ export const DEFAULT_FLIGHT_ROUTE: FlightRouteData = {
   routeName: 'Low-Level Route',
   legDogHouses: {},
   waypointTypes: {},
+  waypointLabels: {},
 };
 
 export function normalizeGroundSpeed(speed: unknown): FlightGroundSpeed {
@@ -336,7 +338,7 @@ export function normalizeGroundSpeed(speed: unknown): FlightGroundSpeed {
 }
 
 export function parseFlightRouteData(raw?: string): FlightRouteData {
-  if (!raw) return { ...DEFAULT_FLIGHT_ROUTE, legDogHouses: {}, waypointTypes: {} };
+  if (!raw) return { ...DEFAULT_FLIGHT_ROUTE, legDogHouses: {}, waypointTypes: {}, waypointLabels: {} };
   try {
     const parsed = JSON.parse(raw);
     const pxPerNm = Number(parsed.pxPerNm);
@@ -374,6 +376,16 @@ export function parseFlightRouteData(raw?: string): FlightRouteData {
         waypointTypes[k] = v;
       }
     }
+    const rawLabels =
+      parsed.waypointLabels && typeof parsed.waypointLabels === 'object' && !Array.isArray(parsed.waypointLabels)
+        ? parsed.waypointLabels
+        : {};
+    const waypointLabels: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawLabels)) {
+      if (typeof v === 'string' && v.trim()) {
+        waypointLabels[k] = v.trim().slice(0, 24);
+      }
+    }
     return {
       groundSpeedKt: normalizeGroundSpeed(parsed.groundSpeedKt),
       pxPerNm:
@@ -386,9 +398,10 @@ export function parseFlightRouteData(raw?: string): FlightRouteData {
       routeName: typeof parsed.routeName === 'string' && parsed.routeName.trim() ? parsed.routeName : DEFAULT_FLIGHT_ROUTE.routeName,
       legDogHouses,
       waypointTypes,
+      waypointLabels,
     };
   } catch {
-    return { ...DEFAULT_FLIGHT_ROUTE, legDogHouses: {}, waypointTypes: {} };
+    return { ...DEFAULT_FLIGHT_ROUTE, legDogHouses: {}, waypointTypes: {}, waypointLabels: {} };
   }
 }
 
@@ -396,12 +409,36 @@ export function getWaypointType(data: FlightRouteData, wpIndex: number): Waypoin
   return data.waypointTypes?.[String(wpIndex)] || 'auto';
 }
 
-export function getWaypointDisplayLabel(data: FlightRouteData, wpIndex: number): string {
+export function getDefaultWaypointLabel(data: FlightRouteData, wpIndex: number): string {
   const t = getWaypointType(data, wpIndex);
   if (t === 'ip') return 'IP';
   if (t === 'tgt') return 'TGT';
   if (wpIndex === 0) return 'SP';
   return `CP ${wpIndex + 1}`;
+}
+
+export function getWaypointDisplayLabel(data: FlightRouteData, wpIndex: number): string {
+  const custom = data.waypointLabels?.[String(wpIndex)]?.trim();
+  if (custom) return custom;
+  return getDefaultWaypointLabel(data, wpIndex);
+}
+
+export function setWaypointLabel(
+  data: FlightRouteData,
+  wpIndex: number,
+  label: string
+): FlightRouteData {
+  const nextLabels: Record<string, string> = { ...(data.waypointLabels || {}) };
+  const cleaned = label.trim().slice(0, 24);
+  if (!cleaned) {
+    delete nextLabels[String(wpIndex)];
+  } else {
+    nextLabels[String(wpIndex)] = cleaned;
+  }
+  return {
+    ...data,
+    waypointLabels: nextLabels,
+  };
 }
 
 export function setWaypointType(
@@ -1018,6 +1055,194 @@ export function connectWaypointToFlightRoute({
     shouldFinishDrawing: false,
   };
 }
+
+function normalizeOriginAndPoints(
+  origin: RoutePoint,
+  points: RoutePoint[]
+): { origin: RoutePoint; points: RoutePoint[] } {
+  if (points.length === 0) return { origin, points: [] };
+  const first = points[0];
+  if (first.x === 0 && first.y === 0) {
+    return { origin: { ...origin }, points: points.map((p) => ({ ...p })) };
+  }
+  return {
+    origin: { x: origin.x + first.x, y: origin.y + first.y },
+    points: points.map((p) => ({ x: p.x - first.x, y: p.y - first.y })),
+  };
+}
+
+/**
+ * Moves a single waypoint (`wpIndex`) to `targetAbsPoint` on the canvas, re-normalizing
+ * `origin` if waypoint 0 moves so `points[0]` stays `{ x: 0, y: 0 }`.
+ */
+export function moveWaypointOnFlightRoute(
+  origin: RoutePoint,
+  points: RoutePoint[],
+  wpIndex: number,
+  targetAbsPoint: RoutePoint
+): { origin: RoutePoint; points: RoutePoint[] } {
+  if (wpIndex < 0 || wpIndex >= points.length) {
+    return { origin: { ...origin }, points: points.map((p) => ({ ...p })) };
+  }
+  const nextPoints = points.map((p, idx) =>
+    idx === wpIndex
+      ? { x: targetAbsPoint.x - origin.x, y: targetAbsPoint.y - origin.y }
+      : { ...p }
+  );
+  return normalizeOriginAndPoints(origin, nextPoints);
+}
+
+/**
+ * Deletes a single waypoint (`wpIndex`) from a flight route (requires at least 3 points so a valid leg remains).
+ * Cleanly shifts `waypointTypes`, `waypointLabels`, and `legDogHouses` for subsequent indices and preserves
+ * tactical pilot notes (`altitude`, `esa`, `fuel`, `upright`) on the newly merged leg.
+ */
+export function deleteWaypointFromFlightRoute(
+  origin: RoutePoint,
+  points: RoutePoint[],
+  data: FlightRouteData,
+  wpIndex: number
+): { origin: RoutePoint; points: RoutePoint[]; data: FlightRouteData } | null {
+  if (points.length <= 2 || wpIndex < 0 || wpIndex >= points.length) {
+    return null;
+  }
+
+  const rawPoints = points.filter((_, idx) => idx !== wpIndex);
+  const normalized = normalizeOriginAndPoints(origin, rawPoints);
+
+  const nextTypes: Record<string, WaypointSymbolType> = {};
+  for (const [k, v] of Object.entries(data.waypointTypes || {})) {
+    const idx = Number(k);
+    if (!Number.isInteger(idx) || idx === wpIndex) continue;
+    nextTypes[String(idx > wpIndex ? idx - 1 : idx)] = v;
+  }
+
+  const nextLabels: Record<string, string> = {};
+  for (const [k, v] of Object.entries(data.waypointLabels || {})) {
+    const idx = Number(k);
+    if (!Number.isInteger(idx) || idx === wpIndex) continue;
+    nextLabels[String(idx > wpIndex ? idx - 1 : idx)] = v;
+  }
+
+  const nextLegs: Record<string, FlightRouteLegDogHouse> = {};
+  const oldLegCount = points.length - 1;
+  for (let oldLeg = 0; oldLeg < oldLegCount; oldLeg++) {
+    const existing = data.legDogHouses?.[String(oldLeg)];
+    if (!existing) continue;
+
+    if (wpIndex === 0) {
+      if (oldLeg === 0) continue;
+      nextLegs[String(oldLeg - 1)] = { ...existing };
+    } else if (wpIndex === points.length - 1) {
+      if (oldLeg === oldLegCount - 1) continue;
+      nextLegs[String(oldLeg)] = { ...existing };
+    } else {
+      if (oldLeg < wpIndex - 1) {
+        nextLegs[String(oldLeg)] = { ...existing };
+      } else if (oldLeg === wpIndex - 1) {
+        // Merged leg: preserve pilot notes (altitude/esa/fuel/upright) while letting geometry recompute heading/dist/ete/label
+        const preserved: FlightRouteLegDogHouse = {};
+        if (existing.altitude !== undefined) preserved.altitude = existing.altitude;
+        if (existing.esa !== undefined) preserved.esa = existing.esa;
+        if (existing.fuel !== undefined) preserved.fuel = existing.fuel;
+        if (existing.upright !== undefined) preserved.upright = existing.upright;
+        if (Object.keys(preserved).length > 0) {
+          nextLegs[String(oldLeg)] = preserved;
+        }
+      } else if (oldLeg === wpIndex) {
+        continue;
+      } else {
+        nextLegs[String(oldLeg - 1)] = { ...existing };
+      }
+    }
+  }
+
+  return {
+    origin: normalized.origin,
+    points: normalized.points,
+    data: {
+      ...data,
+      waypointTypes: nextTypes,
+      waypointLabels: nextLabels,
+      legDogHouses: nextLegs,
+    },
+  };
+}
+
+/**
+ * Inserts a new waypoint along `legIndex` (defaulting to the leg's midpoint), cleanly shifting
+ * subsequent `waypointTypes`, `waypointLabels`, and `legDogHouses` indices.
+ */
+export function insertWaypointOnFlightRoute(
+  origin: RoutePoint,
+  points: RoutePoint[],
+  data: FlightRouteData,
+  legIndex: number,
+  insertAbsPoint?: RoutePoint
+): { origin: RoutePoint; points: RoutePoint[]; data: FlightRouteData; insertedIndex: number } | null {
+  if (legIndex < 0 || legIndex >= points.length - 1) return null;
+
+  const p1 = points[legIndex];
+  const p2 = points[legIndex + 1];
+  const relInsert: RoutePoint = insertAbsPoint
+    ? { x: insertAbsPoint.x - origin.x, y: insertAbsPoint.y - origin.y }
+    : { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+
+  const insertedIndex = legIndex + 1;
+  const nextPoints = [
+    ...points.slice(0, insertedIndex),
+    relInsert,
+    ...points.slice(insertedIndex),
+  ];
+
+  const nextTypes: Record<string, WaypointSymbolType> = {};
+  for (const [k, v] of Object.entries(data.waypointTypes || {})) {
+    const idx = Number(k);
+    if (!Number.isInteger(idx)) continue;
+    nextTypes[String(idx >= insertedIndex ? idx + 1 : idx)] = v;
+  }
+
+  const nextLabels: Record<string, string> = {};
+  for (const [k, v] of Object.entries(data.waypointLabels || {})) {
+    const idx = Number(k);
+    if (!Number.isInteger(idx)) continue;
+    nextLabels[String(idx >= insertedIndex ? idx + 1 : idx)] = v;
+  }
+
+  const nextLegs: Record<string, FlightRouteLegDogHouse> = {};
+  for (const [k, v] of Object.entries(data.legDogHouses || {})) {
+    const idx = Number(k);
+    if (!Number.isInteger(idx)) continue;
+    if (idx < legIndex) {
+      nextLegs[String(idx)] = { ...v };
+    } else if (idx === legIndex) {
+      // Preserve pilot notes on first half of split leg without stale geometry fields
+      const preserved: FlightRouteLegDogHouse = {};
+      if (v.altitude !== undefined) preserved.altitude = v.altitude;
+      if (v.esa !== undefined) preserved.esa = v.esa;
+      if (v.fuel !== undefined) preserved.fuel = v.fuel;
+      if (v.upright !== undefined) preserved.upright = v.upright;
+      if (Object.keys(preserved).length > 0) {
+        nextLegs[String(idx)] = preserved;
+      }
+    } else {
+      nextLegs[String(idx + 1)] = { ...v };
+    }
+  }
+
+  return {
+    origin: { ...origin },
+    points: nextPoints,
+    data: {
+      ...data,
+      waypointTypes: nextTypes,
+      waypointLabels: nextLabels,
+      legDogHouses: nextLegs,
+    },
+    insertedIndex,
+  };
+}
+
 
 
 

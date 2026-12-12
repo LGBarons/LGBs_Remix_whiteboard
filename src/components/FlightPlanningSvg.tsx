@@ -1119,29 +1119,34 @@ export const FlightRouteSvg: React.FC<FlightRouteSvgProps> = ({
                 />
                 <circle cx={px} cy={py} r="2" fill="#0F172A" />
               </g>
-              <g transform={`translate(${px}, ${py - 20})`} className="select-none pointer-events-none">
-                <rect
-                  x={-14}
-                  y={-11}
-                  width={28}
-                  height={16}
-                  rx={3}
-                  fill="rgba(255, 255, 255, 0.95)"
-                  stroke="#0F172A"
-                  strokeWidth="1.2"
-                />
-                <text
-                  x={0}
-                  y={1}
-                  textAnchor="middle"
-                  fontSize="10"
-                  fontWeight="900"
-                  fontFamily="sans-serif"
-                  fill="#0F172A"
-                >
-                  {wpLabel}
-                </text>
-              </g>
+              {(() => {
+                const badgeW = Math.max(28, wpLabel.length * 7.2 + 12);
+                return (
+                  <g transform={`translate(${px}, ${py - 20})`} className="select-none pointer-events-none">
+                    <rect
+                      x={-badgeW / 2}
+                      y={-11}
+                      width={badgeW}
+                      height={16}
+                      rx={3}
+                      fill="rgba(255, 255, 255, 0.95)"
+                      stroke="#0F172A"
+                      strokeWidth="1.2"
+                    />
+                    <text
+                      x={0}
+                      y={1}
+                      textAnchor="middle"
+                      fontSize="10"
+                      fontWeight="900"
+                      fontFamily="sans-serif"
+                      fill="#0F172A"
+                    >
+                      {wpLabel}
+                    </text>
+                  </g>
+                );
+              })()}
             </g>
           );
         }
@@ -1171,29 +1176,34 @@ export const FlightRouteSvg: React.FC<FlightRouteSvgProps> = ({
                 />
                 <circle cx={px} cy={py + 1} r="2.2" fill="#DC2626" />
               </g>
-              <g transform={`translate(${px}, ${py - 22})`} className="select-none pointer-events-none">
-                <rect
-                  x={-17}
-                  y={-11}
-                  width={34}
-                  height={16}
-                  rx={3}
-                  fill="rgba(255, 255, 255, 0.96)"
-                  stroke="#DC2626"
-                  strokeWidth="1.3"
-                />
-                <text
-                  x={0}
-                  y={1}
-                  textAnchor="middle"
-                  fontSize="10"
-                  fontWeight="900"
-                  fontFamily="sans-serif"
-                  fill="#B91C1C"
-                >
-                  {wpLabel}
-                </text>
-              </g>
+              {(() => {
+                const badgeW = Math.max(34, wpLabel.length * 7.2 + 12);
+                return (
+                  <g transform={`translate(${px}, ${py - 22})`} className="select-none pointer-events-none">
+                    <rect
+                      x={-badgeW / 2}
+                      y={-11}
+                      width={badgeW}
+                      height={16}
+                      rx={3}
+                      fill="rgba(255, 255, 255, 0.96)"
+                      stroke="#DC2626"
+                      strokeWidth="1.3"
+                    />
+                    <text
+                      x={0}
+                      y={1}
+                      textAnchor="middle"
+                      fontSize="10"
+                      fontWeight="900"
+                      fontFamily="sans-serif"
+                      fill="#B91C1C"
+                    >
+                      {wpLabel}
+                    </text>
+                  </g>
+                );
+              })()}
             </g>
           );
         }

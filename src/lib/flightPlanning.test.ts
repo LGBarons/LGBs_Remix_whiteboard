@@ -430,6 +430,72 @@ test('connects IP and TGT directly to an existing flight route, snapping near wa
   assert.equal(isIpToTargetLeg(activeTgt.data, 2), true);
 });
 
+test('supports moving, renaming, inserting, and deleting individual waypoints while keeping IP->TGT 540 kt and labels intact', async () => {
+  const {
+    setWaypointLabel,
+    moveWaypointOnFlightRoute,
+    deleteWaypointFromFlightRoute,
+    insertWaypointOnFlightRoute,
+  } = await import('./flightPlanning');
+
+  // Route: SP(0,0) -> CP2(140,0) -> IP(280,0) -> TGT(460,0) with origin (100,100)
+  let origin = { x: 100, y: 100 };
+  let points = [{ x: 0, y: 0 }, { x: 140, y: 0 }, { x: 280, y: 0 }, { x: 460, y: 0 }];
+  let data: ReturnType<typeof parseFlightRouteData> = {
+    ...DEFAULT_FLIGHT_ROUTE,
+    groundSpeedKt: 420,
+    pxPerNm: 10,
+    showHalfMinuteTicks: false,
+  };
+  data = setWaypointType(data, 2, 'ip');
+  data = setWaypointType(data, 3, 'tgt');
+  data = setWaypointLabel(data, 1, 'TRIER');
+  data = updateLegDogHouse(data, 2, { altitude: '300 AGL', fuel: '3100#' });
+
+  // Custom label persists through JSON round-trip and updates Dog House leg label
+  const parsed = parseFlightRouteData(JSON.stringify(data));
+  assert.equal(getWaypointDisplayLabel(parsed, 1), 'TRIER');
+  const g0 = computeFlightRouteGeometry(origin, points, parsed);
+  assert.equal(resolveLegDogHouse(g0.legs[0], parsed).legLabel, 'SP → TRIER');
+  assert.equal(resolveLegDogHouse(g0.legs[1], parsed).legLabel, 'TRIER → IP');
+
+  // Move waypoint 0 (SP) -> re-normalizes origin and keeps other waypoints fixed in absolute canvas coordinates
+  const movedSp = moveWaypointOnFlightRoute(origin, points, 0, { x: 120, y: 130 });
+  assert.deepEqual(movedSp.origin, { x: 120, y: 130 });
+  assert.deepEqual(movedSp.points[0], { x: 0, y: 0 });
+  assert.deepEqual({ x: movedSp.origin.x + movedSp.points[1].x, y: movedSp.origin.y + movedSp.points[1].y }, { x: 240, y: 100 });
+
+  // Delete middle waypoint 1 (TRIER) -> IP shifts from 2 -> 1, TGT shifts from 3 -> 2, IP->TGT stays leg 1 @ 540 kt!
+  const afterDel = deleteWaypointFromFlightRoute(origin, points, parsed, 1);
+  assert.ok(afterDel);
+  assert.equal(afterDel.points.length, 3);
+  assert.equal(getWaypointType(afterDel.data, 1), 'ip');
+  assert.equal(getWaypointType(afterDel.data, 2), 'tgt');
+  assert.equal(isIpToTargetLeg(afterDel.data, 1), true);
+  assert.equal(getLegGroundSpeedInfo(afterDel.data, 1).groundSpeedKt, 540);
+  // Dog House notes on IP->TGT (previously leg 2, now leg 1) shifted cleanly
+  const gAfterDel = computeFlightRouteGeometry(afterDel.origin, afterDel.points, afterDel.data);
+  assert.equal(resolveLegDogHouse(gAfterDel.legs[1], afterDel.data).altitude, '300 AGL');
+  assert.equal(resolveLegDogHouse(gAfterDel.legs[1], afterDel.data).fuel, '3100#');
+
+  // Cannot delete when only 2 points remain
+  const del2 = deleteWaypointFromFlightRoute(afterDel.origin, afterDel.points, afterDel.data, 0);
+  assert.ok(del2);
+  assert.equal(del2.points.length, 2);
+  assert.equal(deleteWaypointFromFlightRoute(del2.origin, del2.points, del2.data, 0), null);
+
+  // Insert waypoint on leg 0 (between SP and IP) -> IP shifts from 1 -> 2, TGT shifts from 2 -> 3, IP->TGT stays 540 kt!
+  const inserted = insertWaypointOnFlightRoute(afterDel.origin, afterDel.points, afterDel.data, 0);
+  assert.ok(inserted);
+  assert.equal(inserted.insertedIndex, 1);
+  assert.equal(inserted.points.length, 4);
+  assert.deepEqual(inserted.points[1], { x: 140, y: 0 });
+  assert.equal(getWaypointType(inserted.data, 2), 'ip');
+  assert.equal(getWaypointType(inserted.data, 3), 'tgt');
+  assert.equal(isIpToTargetLeg(inserted.data, 2), true);
+});
+
+
 
 
 

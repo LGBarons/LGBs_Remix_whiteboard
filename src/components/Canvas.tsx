@@ -29,13 +29,18 @@ import {
   setAllLegDogHousesUpright,
   setWaypointType,
   getWaypointType,
+  getDefaultWaypointLabel,
   getWaypointDisplayLabel,
+  setWaypointLabel,
   setLegGroundSpeed,
   IP_TO_TARGET_DEFAULT_GS,
   computePxPerNmFromTwoPoints,
   findTargetFlightRoute,
   findNearestWaypointIndex,
   connectWaypointToFlightRoute,
+  moveWaypointOnFlightRoute,
+  deleteWaypointFromFlightRoute,
+  insertWaypointOnFlightRoute,
   normalizeHeading,
   formatHeading3,
 } from '../lib/flightPlanning.js';
@@ -295,12 +300,26 @@ export default function Canvas({
   const [tacticalHoverPos, setTacticalHoverPos] = useState<Point | null>(null);
   const [placeStandaloneMarker, setPlaceStandaloneMarker] = useState(false);
 
+  // Selected / dragged individual waypoint on a selected flight_route
+  const [selectedRouteWaypoint, setSelectedRouteWaypoint] = useState<{ elementId: string; wpIndex: number } | null>(null);
+  const [draggingRouteWaypoint, setDraggingRouteWaypoint] = useState<{ elementId: string; wpIndex: number } | null>(null);
+
   useEffect(() => {
     if (activeTool !== 'ip_marker' && activeTool !== 'tgt_marker') {
       setTacticalHoverPos(null);
       setPlaceStandaloneMarker(false);
     }
+    if (activeTool !== 'select') {
+      setSelectedRouteWaypoint(null);
+      setDraggingRouteWaypoint(null);
+    }
   }, [activeTool]);
+
+  useEffect(() => {
+    if (selectedRouteWaypoint && selectedElementId !== selectedRouteWaypoint.elementId) {
+      setSelectedRouteWaypoint(null);
+    }
+  }, [selectedElementId, selectedRouteWaypoint]);
 
   // Right-click Context Menu State
   const [contextMenu, setContextMenu] = useState<{
@@ -383,11 +402,13 @@ export default function Canvas({
             setEditingRouteLeg(null);
             handled = true;
           }
-          if (editingTextId) {
+          if (selectedRouteWaypoint) {
+            setSelectedRouteWaypoint(null);
+            handled = true;
+          } else if (editingTextId) {
             handleFinishEditingText();
             handled = true;
-          }
-          if (selectedElementId) {
+          } else if (selectedElementId) {
             setSelectedElementId(null);
             setSelectedMindmapBranchIndex(null);
             handled = true;
@@ -425,7 +446,35 @@ export default function Canvas({
         if (e.key === 'Delete' || e.key === 'Backspace') {
           if (selectedElementId && !isViewer) {
             const el = elements[selectedElementId];
-            if (el && el.type === 'mindmap' && selectedMindmapBranchIndex !== null && selectedMindmapBranchIndex >= 1) {
+            if (
+              el &&
+              el.type === 'flight_route' &&
+              selectedRouteWaypoint &&
+              selectedRouteWaypoint.elementId === el.id &&
+              el.points &&
+              el.points.length > 2
+            ) {
+              const rData = parseFlightRouteData(el.text);
+              const deleted = deleteWaypointFromFlightRoute(
+                { x: el.x, y: el.y },
+                el.points,
+                rData,
+                selectedRouteWaypoint.wpIndex
+              );
+              if (deleted) {
+                const updated: WhiteboardElement = {
+                  ...el,
+                  x: deleted.origin.x,
+                  y: deleted.origin.y,
+                  points: deleted.points,
+                  text: JSON.stringify(deleted.data),
+                  updatedAt: Date.now(),
+                };
+                setElements(prev => ({ ...prev, [el.id]: updated }));
+                onUpdateElement(updated);
+                setSelectedRouteWaypoint(null);
+              }
+            } else if (el && el.type === 'mindmap' && selectedMindmapBranchIndex !== null && selectedMindmapBranchIndex >= 1) {
               const lines = (el.text || '').split('\n');
               const newLines = lines.filter((_, idx) => idx !== selectedMindmapBranchIndex);
               
@@ -455,6 +504,7 @@ export default function Canvas({
               onDeleteElement(selectedElementId);
               setSelectedElementId(null);
               setSelectedMindmapBranchIndex(null);
+              setSelectedRouteWaypoint(null);
             }
           }
         }
@@ -969,6 +1019,65 @@ export default function Canvas({
         }
       }
 
+      // Check individual waypoint drag / leg midpoint insert on currently selected flight_route
+      if (selectedElementId && !isViewer) {
+        const selEl = elements[selectedElementId];
+        if (selEl && !selEl.isLocked && selEl.type === 'flight_route' && selEl.points && selEl.points.length > 0) {
+          const hitWpIdx = findNearestWaypointIndex(
+            { x: selEl.x, y: selEl.y },
+            selEl.points,
+            canvasPos,
+            18 / Math.max(0.35, zoom)
+          );
+          if (hitWpIdx !== null) {
+            if (document.activeElement instanceof HTMLElement && document.activeElement.tagName === 'INPUT') {
+              document.activeElement.blur();
+            }
+            setSelectedRouteWaypoint({ elementId: selEl.id, wpIndex: hitWpIdx });
+            setDraggingRouteWaypoint({ elementId: selEl.id, wpIndex: hitWpIdx });
+            setIsDrawing(false);
+            e.stopPropagation();
+            return;
+          }
+          // Check '+' midpoint insert handle on any leg
+          const selData = parseFlightRouteData(selEl.text);
+          const selGeom = computeFlightRouteGeometry({ x: selEl.x, y: selEl.y }, selEl.points, selData);
+          const insertHitRadius = 14 / Math.max(0.35, zoom);
+          for (const leg of selGeom.legs) {
+            if (leg.lengthPx < 55) continue;
+            if (Math.hypot(canvasPos.x - leg.midpoint.x, canvasPos.y - leg.midpoint.y) <= insertHitRadius) {
+              const inserted = insertWaypointOnFlightRoute(
+                { x: selEl.x, y: selEl.y },
+                selEl.points,
+                selData,
+                leg.index,
+                leg.midpoint
+              );
+              if (inserted) {
+                if (document.activeElement instanceof HTMLElement && document.activeElement.tagName === 'INPUT') {
+                  document.activeElement.blur();
+                }
+                const updated: WhiteboardElement = {
+                  ...selEl,
+                  x: inserted.origin.x,
+                  y: inserted.origin.y,
+                  points: inserted.points,
+                  text: JSON.stringify(inserted.data),
+                  updatedAt: Date.now(),
+                };
+                setElements(prev => ({ ...prev, [selEl.id]: updated }));
+                onUpdateElement(updated);
+                setSelectedRouteWaypoint({ elementId: selEl.id, wpIndex: inserted.insertedIndex });
+                setDraggingRouteWaypoint({ elementId: selEl.id, wpIndex: inserted.insertedIndex });
+                setIsDrawing(false);
+                e.stopPropagation();
+                return;
+              }
+            }
+          }
+        }
+      }
+
       // Find clicked element (sort by zIndex & updatedAt matching render order, then search front-to-back)
       const clickedEl = Object.values(elements)
         .sort((a, b) => {
@@ -1004,7 +1113,8 @@ export default function Canvas({
               if (rData.showLegLabels) {
                 const rGeom = computeFlightRouteGeometry({ x: el.x, y: el.y }, el.points, rData);
                 for (const leg of rGeom.legs) {
-                  if (leg.lengthPx < 85) continue;
+                  const minLegPx = leg.speedSource === 'ip_to_tgt' ? 20 : 35;
+                  if (leg.lengthPx < minLegPx) continue;
                   const dh = resolveLegDogHouse(leg, rData);
                   const hitR = Math.max(dh.width, dh.height) * 0.56;
                   if (Math.hypot(canvasPos.x - dh.anchorX, canvasPos.y - dh.anchorY) <= hitR) {
@@ -1317,6 +1427,28 @@ export default function Canvas({
       return;
     }
 
+    // Dragging a single waypoint on a selected flight_route (live geometry & tickmark recalculation)
+    if (draggingRouteWaypoint) {
+      const routeEl = elements[draggingRouteWaypoint.elementId];
+      if (routeEl && !routeEl.isLocked && routeEl.type === 'flight_route' && routeEl.points) {
+        const moved = moveWaypointOnFlightRoute(
+          { x: routeEl.x, y: routeEl.y },
+          routeEl.points,
+          draggingRouteWaypoint.wpIndex,
+          canvasPos
+        );
+        const updated: WhiteboardElement = {
+          ...routeEl,
+          x: moved.origin.x,
+          y: moved.origin.y,
+          points: moved.points,
+          updatedAt: Date.now(),
+        };
+        setElements(prev => ({ ...prev, [routeEl.id]: updated }));
+      }
+      return;
+    }
+
     // If we are actively resizing an element
     if (isResizing && selectedElementId && resizeStartRect && resizeStartPos) {
       const el = elements[selectedElementId];
@@ -1575,6 +1707,15 @@ export default function Canvas({
       setDraggingBranchIndex(null);
       setDraggingBranchStartOffset(null);
       setDraggingBranchInitialOffset(null);
+      return;
+    }
+
+    if (draggingRouteWaypoint) {
+      const updatedRoute = elements[draggingRouteWaypoint.elementId];
+      if (updatedRoute) {
+        onUpdateElement(updatedRoute);
+      }
+      setDraggingRouteWaypoint(null);
       return;
     }
 
@@ -3001,6 +3142,91 @@ export default function Canvas({
                               />
                             </>
                           )}
+
+                          {/* Interactive Waypoint Drag Handles & Leg '+' Insert Handles for Selected Flight Route */}
+                          {!el.isLocked && el.type === 'flight_route' && el.points && el.points.length > 0 && activeTool === 'select' && (() => {
+                            const rData = parseFlightRouteData(el.text);
+                            const rGeom = computeFlightRouteGeometry({ x: el.x, y: el.y }, el.points, rData);
+                            return (
+                              <g>
+                                {/* Midpoint '+' handles on each leg to insert a new waypoint */}
+                                {rGeom.legs.map((leg) => {
+                                  if (leg.lengthPx < 55) return null;
+                                  return (
+                                    <g
+                                      key={`ins_${leg.index}`}
+                                      data-route-leg-insert={leg.index}
+                                      className="cursor-pointer pointer-events-auto"
+                                    >
+                                      <title>Klick: Neuen Wegpunkt auf diesem Leg einfügen</title>
+                                      <circle
+                                        cx={leg.midpoint.x}
+                                        cy={leg.midpoint.y}
+                                        r="8.5"
+                                        fill="rgba(15, 23, 42, 0.9)"
+                                        stroke="#FBBF24"
+                                        strokeWidth="1.6"
+                                      />
+                                      <line
+                                        x1={leg.midpoint.x - 3.5}
+                                        y1={leg.midpoint.y}
+                                        x2={leg.midpoint.x + 3.5}
+                                        y2={leg.midpoint.y}
+                                        stroke="#FDE68A"
+                                        strokeWidth="1.8"
+                                        strokeLinecap="round"
+                                      />
+                                      <line
+                                        x1={leg.midpoint.x}
+                                        y1={leg.midpoint.y - 3.5}
+                                        x2={leg.midpoint.x}
+                                        y2={leg.midpoint.y + 3.5}
+                                        stroke="#FDE68A"
+                                        strokeWidth="1.8"
+                                        strokeLinecap="round"
+                                      />
+                                    </g>
+                                  );
+                                })}
+
+                                {/* Individual draggable waypoint handles */}
+                                {el.points.map((pt, wpIdx) => {
+                                  const wx = el.x + pt.x;
+                                  const wy = el.y + pt.y;
+                                  const isWpActive =
+                                    selectedRouteWaypoint?.elementId === el.id &&
+                                    selectedRouteWaypoint.wpIndex === wpIdx;
+                                  const wpLabel = getWaypointDisplayLabel(rData, wpIdx);
+                                  return (
+                                    <g
+                                      key={`wp_handle_${wpIdx}`}
+                                      data-route-wp-handle={wpIdx}
+                                      className="cursor-grab active:cursor-grabbing pointer-events-auto"
+                                    >
+                                      <title>{`${wpLabel} — Ziehen zum Verschieben · Klick zum Umbenennen / Löschen`}</title>
+                                      <circle
+                                        cx={wx}
+                                        cy={wy}
+                                        r={isWpActive ? 15 : 12}
+                                        fill={isWpActive ? 'rgba(251, 191, 36, 0.25)' : 'rgba(99, 102, 241, 0.14)'}
+                                        stroke={isWpActive ? '#F59E0B' : '#4F46E5'}
+                                        strokeWidth={isWpActive ? 2.6 : 2}
+                                        strokeDasharray={isWpActive ? undefined : '3,2'}
+                                      />
+                                      <circle
+                                        cx={wx}
+                                        cy={wy}
+                                        r="3.5"
+                                        fill={isWpActive ? '#F59E0B' : '#FFFFFF'}
+                                        stroke={isWpActive ? '#0F172A' : '#4F46E5'}
+                                        strokeWidth="1.5"
+                                      />
+                                    </g>
+                                  );
+                                })}
+                              </g>
+                            );
+                          })()}
                         </g>
                       );
                     })()}
@@ -4633,6 +4859,158 @@ export default function Canvas({
         );
       })()}
 
+      {/* Inline Floating Popover for Selected Individual Route Waypoint (Rename / Symbol / Delete) */}
+      {selectedRouteWaypoint && !draggingRouteWaypoint && activeTool === 'select' && !isViewer && (() => {
+        const routeEl = elements[selectedRouteWaypoint.elementId];
+        if (!routeEl || routeEl.type !== 'flight_route' || !routeEl.points) return null;
+        const wpIdx = selectedRouteWaypoint.wpIndex;
+        const pt = routeEl.points[wpIdx];
+        if (!pt) return null;
+
+        const rData = parseFlightRouteData(routeEl.text);
+        const curType = getWaypointType(rData, wpIdx);
+        const defaultLbl = getDefaultWaypointLabel(rData, wpIdx);
+        const customLbl = rData.waypointLabels?.[String(wpIdx)] ?? '';
+        const canDeleteWp = routeEl.points.length > 2;
+
+        const canvasRect = containerRef.current?.getBoundingClientRect();
+        const originLeft = canvasRect ? canvasRect.left : 0;
+        const originTop = canvasRect ? canvasRect.top : 0;
+        const screenX = originLeft + (routeEl.x + pt.x) * zoom + panOffset.x;
+        const screenY = originTop + (routeEl.y + pt.y) * zoom + panOffset.y;
+        const popW = 264;
+        const popH = 166;
+        const maxLeft = typeof window !== 'undefined' ? window.innerWidth - popW - 340 : 820;
+        const maxTop = typeof window !== 'undefined' ? window.innerHeight - popH - 24 : 650;
+        const left = Math.max(16, Math.min(Math.max(16, maxLeft), screenX - popW / 2));
+        const preferredBelow = screenY + 36;
+        const top = preferredBelow <= maxTop
+          ? Math.max(88, preferredBelow)
+          : Math.max(88, screenY - popH - 28);
+
+        const updateWpData = (nextData: ReturnType<typeof parseFlightRouteData>) => {
+          const updated: WhiteboardElement = {
+            ...routeEl,
+            text: JSON.stringify(nextData),
+            updatedAt: Date.now(),
+          };
+          setElements(prev => ({ ...prev, [routeEl.id]: updated }));
+          onUpdateElement(updated);
+        };
+
+        const handleDeleteThisWp = () => {
+          const deleted = deleteWaypointFromFlightRoute(
+            { x: routeEl.x, y: routeEl.y },
+            routeEl.points || [],
+            rData,
+            wpIdx
+          );
+          if (!deleted) return;
+          const updated: WhiteboardElement = {
+            ...routeEl,
+            x: deleted.origin.x,
+            y: deleted.origin.y,
+            points: deleted.points,
+            text: JSON.stringify(deleted.data),
+            updatedAt: Date.now(),
+          };
+          setElements(prev => ({ ...prev, [routeEl.id]: updated }));
+          onUpdateElement(updated);
+          setSelectedRouteWaypoint(null);
+        };
+
+        return (
+          <div
+            data-testid="waypoint-edit-popover"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            style={{ left, top, width: popW }}
+            className="fixed z-40 bg-slate-900/95 text-white border border-amber-400/80 rounded-2xl shadow-2xl p-3 space-y-2.5 backdrop-blur-md"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-400">
+                Wegpunkt {wpIdx + 1} bearbeiten
+              </span>
+              <button
+                type="button"
+                aria-label="Wegpunkt-Menü schließen"
+                onClick={() => setSelectedRouteWaypoint(null)}
+                className="p-0.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                aria-label="Wegpunkt-Name"
+                value={customLbl}
+                placeholder={defaultLbl}
+                maxLength={24}
+                onChange={(e) => updateWpData(setWaypointLabel(rData, wpIdx, e.target.value))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === 'Escape') {
+                    e.currentTarget.blur();
+                  }
+                }}
+                className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-mono font-bold text-white placeholder-slate-400 focus:outline-hidden focus:border-amber-400"
+              />
+              <button
+                type="button"
+                disabled={!canDeleteWp}
+                aria-label="Ausgewählten Wegpunkt löschen"
+                title={canDeleteWp ? 'Diesen Wegpunkt löschen (Entf)' : 'Mindestens 2 Wegpunkte erforderlich'}
+                onClick={handleDeleteThisWp}
+                className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Löschen</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1">
+              <button
+                type="button"
+                onClick={() => updateWpData(setWaypointType(rData, wpIdx, 'auto'))}
+                className={`py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                  curType === 'auto' || curType === 'cp'
+                    ? 'bg-slate-600 text-white'
+                    : 'bg-slate-800 text-slate-400 hover:text-white'
+                }`}
+              >
+                ○ CP
+              </button>
+              <button
+                type="button"
+                onClick={() => updateWpData(setWaypointType(rData, wpIdx, 'ip'))}
+                className={`py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                  curType === 'ip'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-slate-800 text-slate-300 hover:text-white'
+                }`}
+              >
+                □ IP
+              </button>
+              <button
+                type="button"
+                onClick={() => updateWpData(setWaypointType(rData, wpIdx, 'tgt'))}
+                className={`py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                  curType === 'tgt'
+                    ? 'bg-rose-500 text-white'
+                    : 'bg-slate-800 text-rose-300 hover:text-white'
+                }`}
+              >
+                △ TGT
+              </button>
+            </div>
+            <p className="text-[10px] text-slate-400 leading-tight">
+              Tipp: Wegpunkt auf der Karte direkt ziehen zum Verschieben · <strong>+</strong> auf einem Leg fügt einen Punkt ein.
+            </p>
+          </div>
+        );
+      })()}
+
       {/* Docked Selected Element Properties & Layering Panel */}
       {selectedElementId && activeTool === 'select' && !editingTextId && !isViewer && elements[selectedElementId] && (() => {
         const el = elements[selectedElementId];
@@ -4831,36 +5209,100 @@ export default function Canvas({
                     </p>
                   </div>
 
-                  {/* Waypoint Tactical Symbols: CP (○), IP (□), TGT (△) */}
+                  {/* Waypoint Tactical Symbols, Rename & Delete: CP (○), IP (□), TGT (△) */}
                   {(el.points || []).length > 0 && (
                     <div className="pt-2 border-t border-slate-800 space-y-1.5">
                       <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
-                        Wegpunkt-Symbole (CP ○ · IP □ · TGT △)
+                        Wegpunkte bearbeiten / löschen
                       </span>
-                      <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
                         {(el.points || []).map((_, wpIdx) => {
                           const curType = getWaypointType(rData, wpIdx);
-                          const wpName = getWaypointDisplayLabel(rData, wpIdx);
+                          const defaultLbl = getDefaultWaypointLabel(rData, wpIdx);
+                          const customLbl = rData.waypointLabels?.[String(wpIdx)] ?? '';
+                          const canDeleteWp = (el.points || []).length > 2;
+                          const isWpSelected =
+                            selectedRouteWaypoint?.elementId === el.id &&
+                            selectedRouteWaypoint.wpIndex === wpIdx;
                           const setWp = (nextType: WaypointSymbolType) => {
                             const next = setWaypointType(rData, wpIdx, nextType);
                             const updated: WhiteboardElement = { ...el, text: JSON.stringify(next), updatedAt: Date.now() };
                             setElements(prev => ({ ...prev, [el.id]: updated }));
                             onUpdateElement(updated);
                           };
+                          const renameWp = (val: string) => {
+                            const next = setWaypointLabel(rData, wpIdx, val);
+                            const updated: WhiteboardElement = { ...el, text: JSON.stringify(next), updatedAt: Date.now() };
+                            setElements(prev => ({ ...prev, [el.id]: updated }));
+                            onUpdateElement(updated);
+                          };
+                          const deleteWp = () => {
+                            const deleted = deleteWaypointFromFlightRoute(
+                              { x: el.x, y: el.y },
+                              el.points || [],
+                              rData,
+                              wpIdx
+                            );
+                            if (!deleted) return;
+                            const updated: WhiteboardElement = {
+                              ...el,
+                              x: deleted.origin.x,
+                              y: deleted.origin.y,
+                              points: deleted.points,
+                              text: JSON.stringify(deleted.data),
+                              updatedAt: Date.now(),
+                            };
+                            setElements(prev => ({ ...prev, [el.id]: updated }));
+                            onUpdateElement(updated);
+                            setSelectedRouteWaypoint(null);
+                          };
                           return (
                             <div
                               key={wpIdx}
-                              className="flex items-center justify-between gap-1.5 bg-slate-800/70 rounded-lg px-2 py-1"
+                              onClick={() => setSelectedRouteWaypoint({ elementId: el.id, wpIndex: wpIdx })}
+                              className={`flex flex-col gap-1 rounded-lg px-2 py-1.5 border transition-colors ${
+                                isWpSelected
+                                  ? 'bg-slate-800 border-amber-400/70'
+                                  : 'bg-slate-800/70 border-transparent hover:border-slate-700'
+                              }`}
                             >
-                              <span className="text-[10px] font-mono font-bold text-slate-200 truncate">
-                                WP {wpIdx + 1} ({wpName})
-                              </span>
-                              <div className="flex items-center gap-1 shrink-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] font-mono font-bold text-slate-400 shrink-0">
+                                  #{wpIdx + 1}
+                                </span>
+                                <input
+                                  type="text"
+                                  aria-label={`Name für Wegpunkt ${wpIdx + 1}`}
+                                  value={customLbl}
+                                  placeholder={defaultLbl}
+                                  maxLength={24}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={(e) => renameWp(e.target.value)}
+                                  className="flex-1 min-w-0 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono font-bold text-white placeholder-slate-400 focus:outline-hidden focus:border-amber-400"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={!canDeleteWp}
+                                  aria-label={`WP ${wpIdx + 1} löschen`}
+                                  title={canDeleteWp ? `Wegpunkt ${wpIdx + 1} löschen` : 'Mindestens 2 Wegpunkte nötig'}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    deleteWp();
+                                  }}
+                                  className="p-1 rounded bg-slate-900 hover:bg-rose-600 disabled:opacity-35 disabled:cursor-not-allowed text-rose-400 hover:text-white transition-colors cursor-pointer shrink-0"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                              <div className="flex items-center gap-1">
                                 <button
                                   type="button"
                                   aria-label={`WP ${wpIdx + 1} als CP`}
-                                  onClick={() => setWp('auto')}
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setWp('auto');
+                                  }}
+                                  className={`flex-1 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
                                     curType === 'auto' || curType === 'cp'
                                       ? 'bg-slate-600 text-white'
                                       : 'bg-slate-900 text-slate-400 hover:text-white'
@@ -4871,8 +5313,11 @@ export default function Canvas({
                                 <button
                                   type="button"
                                   aria-label={`WP ${wpIdx + 1} als IP`}
-                                  onClick={() => setWp('ip')}
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setWp('ip');
+                                  }}
+                                  className={`flex-1 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
                                     curType === 'ip'
                                       ? 'bg-amber-400 text-slate-950'
                                       : 'bg-slate-900 text-slate-300 hover:text-white'
@@ -4883,8 +5328,11 @@ export default function Canvas({
                                 <button
                                   type="button"
                                   aria-label={`WP ${wpIdx + 1} als TGT`}
-                                  onClick={() => setWp('tgt')}
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setWp('tgt');
+                                  }}
+                                  className={`flex-1 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
                                     curType === 'tgt'
                                       ? 'bg-rose-500 text-white'
                                       : 'bg-slate-900 text-rose-300 hover:text-white'
@@ -4897,6 +5345,9 @@ export default function Canvas({
                           );
                         })}
                       </div>
+                      <p className="text-[10px] text-slate-400 leading-snug">
+                        Auf der Karte: Wegpunkte direkt ziehen zum Verschieben · Klick öffnet Name/Löschen · <strong>+</strong> auf einem Leg fügt einen Punkt ein.
+                      </p>
                     </div>
                   )}
 
