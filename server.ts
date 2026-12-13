@@ -1460,6 +1460,21 @@ function handleBoardMutationPayload(boardId: string, userId: string, payload: an
       }
       break;
 
+    case 'webrtc_signal': {
+      const targetUserId = payload.to;
+      if (targetUserId && room[targetUserId] && room[targetUserId].socket.readyState === WebSocket.OPEN) {
+        room[targetUserId].socket.send(
+          JSON.stringify({
+            type: 'webrtc_signal',
+            from: userId,
+            to: targetUserId,
+            signal: payload.signal,
+          })
+        );
+      }
+      break;
+    }
+
     case 'sync_offline':
       if (isViewer) break;
       const offlineElements: WhiteboardElement[] = payload.elements || [];
@@ -1589,6 +1604,25 @@ wss.on('connection', (ws: WebSocket, request) => {
   // Handle client disconnection
   ws.on('close', () => {
     console.log(`User ${username} (${userId}) disconnected from board ${boardId}`);
+    // Remove any live screen_share elements started by this user so viewers do not see dead tiles
+    const boardEls = boards[boardId]?.elements;
+    if (boardEls) {
+      let removedAny = false;
+      Object.values(boardEls).forEach((el) => {
+        if (el.type === 'screen_share' && el.createdBy === userId) {
+          delete boardEls[el.id];
+          removedAny = true;
+          broadcastToRoom(userId, {
+            type: 'element_deleted',
+            elementId: el.id,
+          });
+        }
+      });
+      if (removedAny) {
+        saveBoards();
+        if (pool) persistBoardToDb(boardId).catch(err => console.error(err));
+      }
+    }
     if (activeRooms[boardId]) {
       delete activeRooms[boardId][userId];
       // Clean up room if empty

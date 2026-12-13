@@ -55,7 +55,8 @@ export type ElementType =
   | 'flightlog'
   | 'flight_route'
   | 'ip_marker'
-  | 'tgt_marker';
+  | 'tgt_marker'
+  | 'screen_share';
 
 export interface Point {
   x: number;

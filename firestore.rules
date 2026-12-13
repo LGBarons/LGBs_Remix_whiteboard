@@ -45,7 +45,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'type', 'x', 'y', 'color', 'strokeWidth', 'createdBy', 'creatorName', 'updatedAt']) &&
         data.keys().hasOnly(['id', 'type', 'x', 'y', 'width', 'height', 'points', 'color', 'fillColor', 'strokeWidth', 'text', 'imageUrl', 'nodeOffsets', 'nodeColors', 'nodeFillColors', 'nodeShapes', 'nodeSlides', 'createdBy', 'creatorName', 'updatedAt', 'zIndex', 'angle', 'isLocked']) &&
         isValidId(data.id) &&
-        data.type in ['pencil', 'rect', 'circle', 'line', 'arrow', 'text', 'sticky', 'image', 'mindmap', 'flowchart', 'table', 'emoji', 'gif', 'polyline', 'polyarrow', 'doghouse', 'nav_ruler', 'flightlog'] &&
+        data.type in ['pencil', 'rect', 'circle', 'line', 'arrow', 'text', 'sticky', 'image', 'mindmap', 'flowchart', 'table', 'emoji', 'gif', 'polyline', 'polyarrow', 'doghouse', 'nav_ruler', 'flightlog', 'flight_route', 'ip_marker', 'tgt_marker', 'screen_share'] &&
         data.x is number && data.y is number &&
         data.color is string && data.color.size() <= 64 &&
         data.strokeWidth is number &&

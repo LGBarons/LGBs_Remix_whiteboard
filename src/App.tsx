@@ -15,6 +15,7 @@ import PasscodeGate from './components/PasscodeGate.js';
 import AdminPanel from './components/AdminPanel.js';
 import AdminLoginModal from './components/AdminLoginModal.js';
 import FeedbackWidget from './components/FeedbackWidget.js';
+import { useLiveScreenShare } from './hooks/useLiveScreenShare.js';
 import { compressImage } from './lib/imageCompressor.js';
 import {
   DEFAULT_DOGHOUSE,
@@ -400,6 +401,7 @@ export default function App() {
 
   // Socket & Image upload references
   const socketRef = useRef<WebSocket | null>(null);
+  const [activeSocket, setActiveSocket] = useState<WebSocket | null>(null);
   const imageUploadRef = useRef<HTMLInputElement | null>(null);
   const jsonUploadRef = useRef<HTMLInputElement | null>(null);
   const isInitialLoadRef = useRef(true);
@@ -588,6 +590,7 @@ export default function App() {
       try {
         ws = new WebSocket(wsUrl);
         socketRef.current = ws;
+        setActiveSocket(ws);
 
         ws.onopen = () => {
           setUseHttpFallback(false);
@@ -699,6 +702,7 @@ export default function App() {
         clearTimeout(wsTimeout);
         if (ws) ws.close();
         socketRef.current = null;
+        setActiveSocket(null);
       };
     } else {
       // 0. Subscribe to Board metadata (e.g. board name)
@@ -815,6 +819,7 @@ export default function App() {
       // 6. Setup Virtual WebSocket for WebRTC signaling
       const virtualSocket = new FirestoreVirtualSocket(selectedBoardId, myUserId);
       socketRef.current = virtualSocket as any;
+      setActiveSocket(virtualSocket as any);
 
       return () => {
         clearInterval(heartbeatInterval);
@@ -826,6 +831,7 @@ export default function App() {
         unsubCursors();
         virtualSocket.close();
         socketRef.current = null;
+        setActiveSocket(null);
         // Remove presence on leave
         deleteDoc(userDocRef).catch(err => console.error('Error removing user presence:', err));
       };
@@ -950,6 +956,32 @@ export default function App() {
           console.error('Error deleting element in Firestore:', err);
         }
       }
+    }
+  };
+
+  // Live view-only browser tab / screen share on the whiteboard
+  const {
+    isSharingScreen,
+    screenShareStreams,
+    screenShareError,
+    clearScreenShareError,
+    startScreenShare,
+    stopScreenShare,
+  } = useLiveScreenShare({
+    elements,
+    users,
+    currentUser: me,
+    socket: activeSocket,
+    zoom,
+    onCreateOrUpdateElement: handleUpdateElement,
+    onDeleteElement: handleDeleteElement,
+  });
+
+  const handleToggleScreenShare = () => {
+    if (isSharingScreen) {
+      stopScreenShare({ deleteCanvasElement: true });
+    } else {
+      startScreenShare();
     }
   };
 
@@ -2256,7 +2288,26 @@ export default function App() {
             activeDrawer={activeDrawer}
             currentUserId={me.id}
             onClaimDrawingLock={handleClaimDrawingLock}
+            isSharingScreen={isSharingScreen}
+            onToggleScreenShare={handleToggleScreenShare}
           />
+
+          {screenShareError && (
+            <div
+              role="alert"
+              className="absolute top-20 left-1/2 -translate-x-1/2 z-40 max-w-md bg-slate-900/95 text-white border border-rose-500/70 rounded-2xl shadow-2xl px-4 py-2.5 flex items-center gap-3 text-xs backdrop-blur-md"
+            >
+              <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+              <span className="leading-snug">{screenShareError}</span>
+              <button
+                type="button"
+                onClick={clearScreenShareError}
+                className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold cursor-pointer shrink-0"
+              >
+                OK
+              </button>
+            </div>
+          )}
 
           {/* SVG Drawing Workspace */}
           <Canvas
@@ -2286,6 +2337,9 @@ export default function App() {
             isCalibratingMap={isCalibratingMap}
             onCancelMapCalibration={() => setIsCalibratingMap(false)}
             onApplyMapCalibration={handleApplyMapCalibration}
+            screenShareStreams={screenShareStreams}
+            onSwitchScreenShare={() => startScreenShare({ replaceExisting: true })}
+            onStopScreenShare={() => stopScreenShare({ deleteCanvasElement: true })}
           />
 
           {/* Floating WebRTC Voice/Video Panel */}
@@ -2293,7 +2347,7 @@ export default function App() {
             users={users}
             currentUser={me}
             onUpdateUserPresence={handleUpdateUserPresence}
-            socket={socketRef.current}
+            socket={activeSocket}
             boardId={selectedBoardId}
           />
 

@@ -71,6 +71,7 @@ export default function MediaChat({
         const payload = JSON.parse(e.data);
         if (payload.type !== 'webrtc_signal') return;
         if (payload.to !== currentUser.id) return;
+        if (payload.signal && typeof payload.signal === 'object' && payload.signal.channel === 'screen') return;
 
         const { from, signal } = payload;
 

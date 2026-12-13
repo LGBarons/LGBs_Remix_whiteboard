@@ -20,7 +20,7 @@
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "type": {
           "type": "string",
-          "enum": ["pencil", "rect", "circle", "line", "arrow", "text", "sticky", "image", "mindmap", "flowchart", "table", "emoji", "gif", "polyline", "polyarrow", "doghouse", "nav_ruler", "flightlog"]
+          "enum": ["pencil", "rect", "circle", "line", "arrow", "text", "sticky", "image", "mindmap", "flowchart", "table", "emoji", "gif", "polyline", "polyarrow", "doghouse", "nav_ruler", "flightlog", "flight_route", "ip_marker", "tgt_marker", "screen_share"]
         },
         "x": { "type": "number" },
         "y": { "type": "number" },

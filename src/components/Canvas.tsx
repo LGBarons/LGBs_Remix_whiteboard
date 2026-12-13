@@ -10,6 +10,8 @@ import {
 import { SlideModal } from './SlideModal.jsx';
 import { DogHouseSvg, NavRulerSvg, FlightLogSvg, FlightRouteSvg, IpMarkerSvg, TgtMarkerSvg } from './FlightPlanningSvg.js';
 import FlightPlanningEditorModal from './FlightPlanningEditorModal.js';
+import LiveScreenTile from './LiveScreenTile.js';
+import { parseScreenShareData } from '../lib/screenShare.js';
 import {
   DEFAULT_DOGHOUSE,
   DEFAULT_NAV_RULER,
@@ -110,6 +112,9 @@ interface CanvasProps {
   isCalibratingMap?: boolean;
   onCancelMapCalibration?: () => void;
   onApplyMapCalibration?: (pxPerNm: number) => void;
+  screenShareStreams?: Record<string, MediaStream>;
+  onSwitchScreenShare?: () => void;
+  onStopScreenShare?: () => void;
 }
 
 // Flowchart shape detection and text formatting helpers
@@ -211,6 +216,9 @@ export default function Canvas({
   isCalibratingMap = false,
   onCancelMapCalibration,
   onApplyMapCalibration,
+  screenShareStreams = {},
+  onSwitchScreenShare,
+  onStopScreenShare,
 }: CanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const isViewer = currentUser.role === 'viewer';
@@ -2975,6 +2983,35 @@ export default function Canvas({
                   />
                 )}
 
+                {/* 8b. Live View-Only Browser Tab / Screen Share */}
+                {el.type === 'screen_share' && (() => {
+                  const shareData = parseScreenShareData(el.text);
+                  if (!shareData) return null;
+                  const rx = w < 0 ? el.x + w : el.x;
+                  const ry = h < 0 ? el.y + h : el.y;
+                  const rw = Math.max(160, Math.abs(w || 640));
+                  const rh = Math.max(120, Math.abs(h || 394));
+                  const isPresenter = shareData.presenterId === currentUser.id;
+                  return (
+                    <foreignObject
+                      x={rx}
+                      y={ry}
+                      width={rw}
+                      height={rh}
+                      style={{ pointerEvents: activeTool === 'select' ? 'auto' : 'none' }}
+                    >
+                      <LiveScreenTile
+                        data={shareData}
+                        stream={screenShareStreams[shareData.shareId]}
+                        isPresenter={isPresenter}
+                        isInteractive={activeTool === 'select'}
+                        onSwitchSource={isPresenter ? onSwitchScreenShare : undefined}
+                        onStopShare={isPresenter ? onStopScreenShare : undefined}
+                      />
+                    </foreignObject>
+                  );
+                })()}
+
                 {/* 9. Military Flight Planning Elements */}
                 {el.type === 'doghouse' && <DogHouseSvg el={el} />}
                 {el.type === 'nav_ruler' && <NavRulerSvg el={el} />}
@@ -5016,7 +5053,7 @@ export default function Canvas({
         const el = elements[selectedElementId];
         const hasFill = ['rect', 'circle', 'flowchart', 'sticky', 'table', 'doghouse', 'nav_ruler', 'ip_marker', 'tgt_marker'].includes(el.type);
         const hasStroke = ['pencil', 'rect', 'circle', 'line', 'arrow', 'polyline', 'polyarrow', 'flowchart', 'table', 'doghouse', 'nav_ruler', 'flightlog', 'flight_route', 'ip_marker', 'tgt_marker'].includes(el.type);
-        const hasStrokeWidth = el.type !== 'text' && el.type !== 'image' && el.type !== 'emoji' && el.type !== 'gif' && el.type !== 'mindmap';
+        const hasStrokeWidth = el.type !== 'text' && el.type !== 'image' && el.type !== 'emoji' && el.type !== 'gif' && el.type !== 'mindmap' && el.type !== 'screen_share';
         const isTextEditable = ['text', 'sticky', 'mindmap', 'flowchart', 'table', 'emoji', 'gif', 'rect', 'circle', 'ip_marker', 'tgt_marker'].includes(el.type);
         const isFlightElement = ['doghouse', 'nav_ruler', 'flightlog', 'flight_route'].includes(el.type);
 
@@ -5041,7 +5078,7 @@ export default function Canvas({
               <div className="flex items-center gap-1.5 mr-2">
                 <Layers className="w-4 h-4 text-indigo-600 animate-pulse" />
                 <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider truncate">
-                  Ebene & Stil ({el.type === 'mindmap' ? 'Mindmap' : el.type === 'flowchart' ? 'Flussdiagramm' : el.type === 'table' ? 'Tabelle' : el.type === 'sticky' ? 'Notiz' : el.type === 'rect' ? 'Rechteck' : el.type === 'circle' ? 'Kreis' : el.type === 'line' ? 'Linie' : el.type === 'arrow' ? 'Pfeil' : el.type === 'pencil' ? 'Freihand' : el.type === 'polyline' ? 'Linienzug' : el.type === 'polyarrow' ? 'Mehrfach-Pfeil' : el.type === 'doghouse' ? 'Dog House' : el.type === 'nav_ruler' ? 'Navigationslineal' : el.type === 'flightlog' ? 'Flightlog' : el.type === 'flight_route' ? 'Flugroute' : el.type === 'ip_marker' ? 'IP (4-Eck)' : el.type === 'tgt_marker' ? 'Target (3-Eck)' : el.type === 'image' ? 'Karte / Bild' : el.type})
+                  Ebene & Stil ({el.type === 'mindmap' ? 'Mindmap' : el.type === 'flowchart' ? 'Flussdiagramm' : el.type === 'table' ? 'Tabelle' : el.type === 'sticky' ? 'Notiz' : el.type === 'rect' ? 'Rechteck' : el.type === 'circle' ? 'Kreis' : el.type === 'line' ? 'Linie' : el.type === 'arrow' ? 'Pfeil' : el.type === 'pencil' ? 'Freihand' : el.type === 'polyline' ? 'Linienzug' : el.type === 'polyarrow' ? 'Mehrfach-Pfeil' : el.type === 'doghouse' ? 'Dog House' : el.type === 'nav_ruler' ? 'Navigationslineal' : el.type === 'flightlog' ? 'Flightlog' : el.type === 'flight_route' ? 'Flugroute' : el.type === 'ip_marker' ? 'IP (4-Eck)' : el.type === 'tgt_marker' ? 'Target (3-Eck)' : el.type === 'screen_share' ? 'Live-Tab' : el.type === 'image' ? 'Karte / Bild' : el.type})
                 </span>
               </div>
               <div className="flex items-center gap-1 shrink-0">

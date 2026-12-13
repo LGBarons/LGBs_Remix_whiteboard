@@ -24,7 +24,8 @@ import {
   Plane,
   Timer,
   Map as MapIcon,
-  Ruler
+  Ruler,
+  MonitorUp
 } from 'lucide-react';
 import { ElementType } from '../types.js';
 import { FLIGHT_GROUNDSPEEDS, FlightGroundSpeed, getNmPerMinute } from '../lib/flightPlanning.js';
@@ -65,6 +66,8 @@ interface ToolbarProps {
   activeDrawer?: { userId: string; username: string } | null;
   currentUserId?: string;
   onClaimDrawingLock?: () => void;
+  isSharingScreen?: boolean;
+  onToggleScreenShare?: () => void;
 }
 
 const COLORS = [
@@ -121,6 +124,8 @@ export default function Toolbar({
   activeDrawer,
   currentUserId,
   onClaimDrawingLock,
+  isSharingScreen = false,
+  onToggleScreenShare,
 }: ToolbarProps) {
   const isViewer = userRole === 'viewer';
   const isMyLock = activeDrawer && activeDrawer.userId === currentUserId;
@@ -367,6 +372,33 @@ export default function Toolbar({
         >
           <ImageIcon className="w-5 h-5" />
         </button>
+
+        {!isViewer && onToggleScreenShare && (
+          <button
+            id="tool-screen-share"
+            type="button"
+            onClick={onToggleScreenShare}
+            aria-label={isSharingScreen ? 'Live-Tab-Freigabe beenden' : 'Browser-Tab live teilen'}
+            className={`p-2 rounded-xl transition-all duration-200 cursor-pointer flex items-center gap-1.5 ${
+              isSharingScreen
+                ? 'bg-rose-600 text-white shadow-md shadow-rose-600/25 hover:bg-rose-700'
+                : 'hover:bg-sky-50 text-sky-700'
+            }`}
+            title={
+              isSharingScreen
+                ? 'Live-Tab-Freigabe aktiv — Klick beendet die Übertragung'
+                : 'Anderen Browser-Tab live auf dem Whiteboard zeigen (Nur Ansicht für Teilnehmer)'
+            }
+          >
+            <MonitorUp className="w-5 h-5" />
+            {isSharingScreen && (
+              <span className="text-[10px] font-extrabold tracking-wider uppercase flex items-center gap-1 pr-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                LIVE
+              </span>
+            )}
+          </button>
+        )}
 
         {!isViewer && (
           <>
